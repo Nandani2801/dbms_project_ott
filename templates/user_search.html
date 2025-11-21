@@ -1,0 +1,344 @@
+{% extends 'user_base.html' %}
+{% block title %}Search — OTT Studio{% endblock %}
+
+{% block content %}
+<section class="container" style="max-width:1100px;padding:18px;">
+  <div style="display:flex;justify-content:space-between;align-items:center;gap:12px;margin-bottom:12px;">
+    <div>
+      <h1 style="margin:0">🔎 Search Content</h1>
+      <p class="muted" style="margin:6px 0 0 0">Search titles, genres — powered by <code>sp_search_content</code>. Click a result for details or add to watchlist.</p>
+    </div>
+
+    <div style="display:flex;gap:8px;align-items:center;">
+      <label for="globalSearch" class="sr-only">Search</label>
+      <input id="globalSearch" placeholder="Type title or genre (e.g. 'Comedy', 'Mirzapur')" style="min-width:320px;padding:10px;border-radius:8px;border:1px solid rgba(0,0,0,0.06)" />
+      <select id="genreFilter" class="select" style="min-width:180px">
+        <option value="">All genres</option>
+      </select>
+      <select id="typeFilter" class="select" style="min-width:120px">
+        <option value="">All types</option>
+        <option value="Movie">Movie</option>
+        <option value="Series">Series</option>
+      </select>
+      <button id="searchBtn" class="btn primary">Search</button>
+    </div>
+  </div>
+
+  <div class="panel" style="margin-bottom:14px;">
+    <div style="display:flex;justify-content:space-between;align-items:center;">
+      <h3 style="margin:0">Search Results</h3>
+      <div class="muted small" id="resultMeta">—</div>
+    </div>
+
+    <div id="resultsContainer" style="min-height:140px;margin-top:12px">
+      <div class="empty muted">Perform a search to see results</div>
+    </div>
+  </div>
+
+  <div class="panel">
+    <h3 style="margin-top:0">Selected Content</h3>
+    <div id="selectedDetail" style="min-height:120px" class="muted">Select an item to view details and quick actions.</div>
+  </div>
+</section>
+{% endblock %}
+
+{% block scripts %}
+<script>
+  // -------------------------
+  // normalizeResult (paste into each template <script> before usage)
+  // This helper normalizes different shapes returned by the backend (arrays, single-object, or success objects).
+  // -------------------------
+  function normalizeResult(res) {
+    if (Array.isArray(res)) return res;
+    if (res && typeof res === 'object') {
+      if (res.status === 'error') return { __error: true, message: res.message || 'Error' };
+      // If procedure returned {'status':'success'} with no rows
+      if (res.status === 'success' && Object.keys(res).length === 1) return [];
+      // If object is a single row (has Content_Id or Title) -> wrap
+      if ('Content_Id' in res || 'Title' in res || 'content_id' in res) return [res];
+      // If object contains arrays, prefer the first array
+      for (const k of Object.keys(res)) {
+        if (Array.isArray(res[k])) return res[k];
+      }
+      // fallback: return single object wrapped
+      return [res];
+    }
+    return [];
+  }
+
+  // -------------------------
+  // UI elements
+  // -------------------------
+  const globalSearch = document.getElementById('globalSearch');
+  const searchBtn = document.getElementById('searchBtn');
+  const resultsContainer = document.getElementById('resultsContainer');
+  const resultMeta = document.getElementById('resultMeta');
+  const selectedDetail = document.getElementById('selectedDetail');
+  const genreFilter = document.getElementById('genreFilter');
+  const typeFilter = document.getElementById('typeFilter');
+
+  // Escape helper
+  function escapeHtml(str) {
+    if (str === null || str === undefined) return '';
+    return String(str).replace(/[&<>"']/g, function(m){ return ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'})[m]; });
+  }
+
+  // Debounce utility
+  function debounce(fn, wait=250) {
+    let t = null;
+    return (...args) => {
+      clearTimeout(t);
+      t = setTimeout(() => fn(...args), wait);
+    };
+  }
+
+  // Load genres into dropdown
+  async function loadGenres() {
+    try {
+      const res = await fetch('/api/genres');
+      const data = await res.json();
+      if (!Array.isArray(data)) return;
+      data.forEach(g => {
+        const opt = document.createElement('option');
+        opt.value = g.Name || g.name || '';
+        opt.textContent = g.Name || g.name || '';
+        genreFilter.appendChild(opt);
+      });
+    } catch(e) {
+      // ignore
+    }
+  }
+
+  // Render search results list
+  function renderResults(items) {
+    if (!Array.isArray(items) || items.length === 0) {
+      resultsContainer.innerHTML = '<div class="empty-state">No results found</div>';
+      resultMeta.textContent = '0 results';
+      return;
+    }
+
+    resultMeta.textContent = `${items.length} result${items.length>1?'s':''}`;
+
+    const wrapper = document.createElement('div');
+    wrapper.style.display = 'flex';
+    wrapper.style.flexDirection = 'column';
+    wrapper.style.gap = '8px';
+
+    items.forEach(it => {
+      const id = it.Content_Id || it.content_id || it.ContentId || null;
+      const title = it.Title || it.title || 'Untitled';
+      const type = it.Type || it.type || '';
+      const year = it.Release_Year || it.release_year || '';
+      const lang = it.Language || it.language || '';
+      const rating = (it.Content_Rating !== undefined && it.Content_Rating !== null) ? it.Content_Rating : '—';
+      const views = it.Total_Views ?? 0;
+
+      const row = document.createElement('div');
+      row.className = 'content-card';
+      row.style.display = 'flex';
+      row.style.justifyContent = 'space-between';
+      row.style.alignItems = 'center';
+      row.style.padding = '10px';
+      row.style.borderRadius = '6px';
+      row.style.border = '1px solid rgba(0,0,0,0.04)';
+      row.innerHTML = `
+        <div style="flex:1">
+          <div style="font-weight:700">${escapeHtml(title)} ${id ? `<span style="color:var(--muted);font-weight:600">[ID:${id}]</span>` : ''}</div>
+          <div class="muted small" style="margin-top:6px">${escapeHtml(type)} • ${escapeHtml(year)} • ${escapeHtml(lang)}</div>
+        </div>
+        <div style="min-width:160px;text-align:right">
+          <div style="font-weight:800">${rating}</div>
+          <div class="muted small" style="margin-top:6px">${views} views</div>
+          <div style="margin-top:8px;display:flex;flex-direction:column;gap:6px;align-items:flex-end">
+            <button class="btn" data-id="${id}" onclick="viewContentDetails(${id})">Details</button>
+            <button class="btn primary" data-id="${id}" onclick="promptAddToWatchlist(${id})">Add to Watchlist</button>
+          </div>
+        </div>
+      `;
+      // clicking row selects it too
+      row.addEventListener('click', (e) => {
+        // avoid double action when clicking buttons
+        if (e.target.tagName.toLowerCase() === 'button') return;
+        viewContentDetails(id);
+      });
+      wrapper.appendChild(row);
+    });
+
+    resultsContainer.innerHTML = '';
+    resultsContainer.appendChild(wrapper);
+  }
+
+  // Call search endpoint
+  async function performSearch(query) {
+    if (!query || query.trim() === '') {
+      resultsContainer.innerHTML = '<div class="empty muted">Please enter a search term</div>';
+      resultMeta.textContent = '—';
+      return;
+    }
+
+    const q = encodeURIComponent(query);
+    const url = `/api/content/search?q=${q}`;
+    resultsContainer.innerHTML = '<div class="empty muted">Searching…</div>';
+    resultMeta.textContent = 'Searching…';
+
+    try {
+      const resp = await fetch(url);
+      const data = await resp.json();
+      const normalized = normalizeResult(data);
+      if (normalized && normalized.__error) {
+        resultsContainer.innerHTML = `<div class="empty-state" style="color:#dc3545">${escapeHtml(normalized.message)}</div>`;
+        resultMeta.textContent = '0 results';
+        return;
+      }
+
+      // apply client-side filters (type/genre)
+      let arr = Array.isArray(normalized) ? normalized.slice() : [];
+      const selectedGenre = (genreFilter.value || '').toLowerCase();
+      const selectedType = (typeFilter.value || '').toLowerCase();
+      if (selectedGenre) {
+        arr = arr.filter(it => (it.Genre || '').toLowerCase() === selectedGenre || (it.genre || '').toLowerCase() === selectedGenre);
+      }
+      if (selectedType) {
+        arr = arr.filter(it => (it.Type || '').toLowerCase() === selectedType || (it.type || '').toLowerCase() === selectedType);
+      }
+
+      renderResults(arr);
+    } catch (err) {
+      resultsContainer.innerHTML = `<div class="empty-state" style="color:#dc3545">Network error: ${err.message}</div>`;
+      resultMeta.textContent = '—';
+    }
+  }
+
+  // View details (calls sp_get_content_details)
+  async function viewContentDetails(contentId) {
+    if (!contentId) {
+      selectedDetail.innerHTML = '<div class="muted">Content id missing</div>';
+      return;
+    }
+    selectedDetail.innerHTML = '<div class="muted">Loading details…</div>';
+    try {
+      const resp = await fetch(`/api/content/details/${contentId}`);
+      const data = await resp.json();
+      const normalized = normalizeResult(data);
+
+      // stored procedure may return multiple resultsets (meta, actors). handle heuristically.
+      let meta = null, actors = [];
+      if (Array.isArray(normalized)) {
+        // if first element is an array (rows), use it
+        if (Array.isArray(normalized[0]) && normalized[0].length) {
+          meta = normalized[0][0];
+          if (Array.isArray(normalized[1])) actors = normalized[1];
+        } else if (normalized.length === 1 && typeof normalized[0] === 'object' && 'Content_Id' in normalized[0]) {
+          meta = normalized[0];
+        } else if (normalized.length && typeof normalized[0] === 'object') {
+          meta = normalized[0];
+        }
+      } else if (normalized && typeof normalized === 'object') {
+        meta = normalized;
+      }
+
+      if (!meta) {
+        selectedDetail.innerHTML = '<div class="empty-state">No details available</div>';
+        return;
+      }
+
+      const html = `
+        <div style="padding:10px;border-radius:6px">
+          <div style="display:flex;justify-content:space-between;align-items:flex-start">
+            <div>
+              <div style="font-weight:800">${escapeHtml(meta.Title || 'Untitled')}</div>
+              <div class="muted small">${escapeHtml(meta.Type || '')} • ${escapeHtml(meta.Release_Year || '')} • ${escapeHtml(meta.Language || '')}</div>
+              <div style="margin-top:8px">Genre: ${escapeHtml(meta.Genre || 'N/A')}</div>
+            </div>
+            <div style="text-align:right">
+              <div style="font-weight:800">${meta.Content_Rating ?? '—'}</div>
+              <div class="muted small" style="margin-top:6px">${meta.Total_Views ?? 0} views</div>
+            </div>
+          </div>
+
+          <div style="margin-top:10px;display:flex;gap:12px;align-items:center">
+            <button class="btn primary" onclick="promptAddToWatchlist(${contentId})">Add to Watchlist</button>
+            <button class="btn" onclick="focusAddToWatchlistField(${contentId})">Quick Add (Profile)</button>
+            <div class="muted small">Ratings: ${meta.Total_Ratings ?? '—'} • Seasons: ${meta.Total_Seasons ?? 0}</div>
+          </div>
+
+          <div style="margin-top:12px">
+            <strong>Actors</strong>
+            <div class="muted small" id="actorList">${(actors && actors.length) ? actors.map(a => escapeHtml(a.Actor_Name || a)).join(', ') : 'N/A'}</div>
+          </div>
+        </div>
+      `;
+      selectedDetail.innerHTML = html;
+    } catch (err) {
+      selectedDetail.innerHTML = `<div class="empty-state" style="color:#dc3545">Network error: ${err.message}</div>`;
+    }
+  }
+
+  // Prompt to add to watchlist (asks profile id)
+  function promptAddToWatchlist(contentId) {
+    if (!contentId) return alert('Content id missing');
+    const pid = Number(prompt('Enter Profile ID to add this content to watchlist', '1'));
+    if (!pid) return;
+    addToWatchlist(pid, contentId);
+  }
+
+  async function addToWatchlist(profileId, contentId) {
+    try {
+      const resp = await fetch('/api/watchlist/add', {
+        method: 'POST',
+        headers: {'Content-Type':'application/json'},
+        body: JSON.stringify({ profile_id: profileId, content_id: contentId })
+      });
+      const data = await resp.json();
+      if (data && data.status === 'success') {
+        selectedDetail.innerHTML = `<div style="background:#e6ffe6;padding:8px;border-radius:6px">${escapeHtml(data.message || 'Added to watchlist')}</div>`;
+      } else {
+        selectedDetail.innerHTML = `<div style="background:#fdd;padding:8px;border-radius:6px">Error: ${escapeHtml(data.message || 'Failed')}</div>`;
+      }
+    } catch (err) {
+      selectedDetail.innerHTML = `<div style="background:#fdd;padding:8px;border-radius:6px">Network error: ${err.message}</div>`;
+    }
+  }
+
+  // helper to focus quick-add (pre-fill profile prompt)
+  function focusAddToWatchlistField(contentId) {
+    const pid = Number(prompt('Enter Profile ID to add (quick)', '1'));
+    if (!pid) return;
+    addToWatchlist(pid, contentId);
+  }
+
+  // Attach events
+  searchBtn && searchBtn.addEventListener('click', () => {
+    const q = globalSearch.value || '';
+    performSearch(q);
+  });
+
+  // allow Enter key
+  globalSearch.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') {
+      performSearch(globalSearch.value || '');
+    }
+  });
+
+  // live-search with debounce when typing
+  globalSearch.addEventListener('input', debounce(() => {
+    const q = globalSearch.value || '';
+    if (q.length >= 2) performSearch(q);
+  }, 350));
+
+  // on genre/type change re-run last query
+  genreFilter.addEventListener('change', () => {
+    const q = globalSearch.value || '';
+    if (q.trim()) performSearch(q);
+  });
+  typeFilter.addEventListener('change', () => {
+    const q = globalSearch.value || '';
+    if (q.trim()) performSearch(q);
+  });
+
+  // initial load
+  document.addEventListener('DOMContentLoaded', () => {
+    loadGenres();
+  });
+</script>
+{% endblock %}

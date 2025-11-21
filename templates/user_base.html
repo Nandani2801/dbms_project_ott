@@ -1,0 +1,70 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>{% block title %}OTT Studio{% endblock %}</title>
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;600;700;800&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="{{ url_for('static', filename='styles.css') }}">
+</head>
+<body class="app-dark">
+  <a class="skip-link" href="#main-content">Skip to content</a>
+
+  <aside class="sidebar" role="navigation" aria-label="User sidebar" id="sidebar">
+    <div style="flex: 1;">
+      <div class="brand">
+        <div class="logo">📺</div>
+        <div>
+          <div class="brand-title">OTT Studio</div>
+          <div class="brand-sub">{{ session.user_name or 'User' }}</div>
+        </div>
+      </div>
+
+      <nav class="menu" aria-label="Primary navigation">
+        <a class="menu-item {% if active=='browse' %}active{% endif %}" href="{{ url_for('user_dashboard') }}">🎬 Browse Content</a>
+        <a class="menu-item {% if active=='watchlist' %}active{% endif %}" href="{{ url_for('user_watchlist') }}">⭐ My Watchlist</a>
+        <a class="menu-item {% if active=='recommendations' %}active{% endif %}" href="{{ url_for('user_recommendations') }}">🔮 Recommendations</a>
+        <a class="menu-item {% if active=='search' %}active{% endif %}" href="{{ url_for('user_search') }}">🔍 Search</a>
+        <a class="menu-item {% if active=='analytics' %}active{% endif %}" href="{{ url_for('user_analytics') }}">📊 My Analytics</a>
+        <a class="menu-item {% if active=='renew' %}active{% endif %}" href="{{ url_for('user_renew') }}">💳 Renew</a>
+      </nav>
+    </div>
+
+    <a href="{{ url_for('logout') }}" class="btn ghost" style="width: 100%;">Logout</a>
+  </aside>
+
+  <div class="main">
+    <header class="topbar" role="banner">
+      <div class="search-wrap">
+        <label for="searchBox" class="sr-only">Search</label>
+        <input id="searchBox" placeholder="Search content..." aria-label="Search content" />
+      </div>
+      <div class="top-actions">
+        <div class="avatar" role="img" aria-label="User initials">{{ session.user_name[:2].upper() if session.user_name else 'US' }}</div>
+      </div>
+    </header>
+
+    <main id="main-content" class="content container" role="main">
+      {% block content %}{% endblock %}
+    </main>
+
+    <footer class="footer" role="contentinfo">
+      <div>© <span id="year">{{ year or '' }}</span> OTT Studio</div>
+      <div class="muted">Streaming Platform</div>
+    </footer>
+  </div>
+
+  <script>
+    (function(){
+      var yEl = document.getElementById('year');
+      if (yEl && (!yEl.textContent || yEl.textContent.trim() === "")) {
+        yEl.textContent = new Date().getFullYear();
+      }
+    })();
+  </script>
+
+  <script src="{{ url_for('static', filename='app.js') }}" defer></script>
+  {% block scripts %}{% endblock %}
+</body>
+</html>

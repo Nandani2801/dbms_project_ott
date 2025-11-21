@@ -1,0 +1,365 @@
+{% extends "user_base.html" %}
+{% block title %}Content — OTT Studio{% endblock %}
+
+{% block content %}
+<section class="container" style="max-width:1200px;padding:18px;">
+  <div style="display:flex;justify-content:space-between;align-items:center;gap:16px;margin-bottom:12px;">
+    <div>
+      <h1 style="margin:0">🎬 Content Explorer</h1>
+      <p class="muted" style="margin:6px 0 0 0">Browse content, add ratings and record watch progress (triggers update ratings/views).</p>
+    </div>
+    <div>
+      <button id="refreshBtn" class="btn primary">Refresh Content</button>
+    </div>
+  </div>
+
+  <div class="panel" style="padding:12px;margin-bottom:16px;">
+    <div style="display:flex;gap:12px;align-items:center;">
+      <label class="muted small">Filter:</label>
+      <select id="typeFilter" class="select">
+        <option value="">All types</option>
+        <option value="Movie">Movie</option>
+        <option value="Series">Series</option>
+      </select>
+      <input id="searchInput" placeholder="Search title..." style="padding:8px;border-radius:8px;border:1px solid rgba(255,255,255,0.04);margin-left:8px;">
+    </div>
+  </div>
+
+  <div id="contentList" class="panel" style="min-height:120px;padding:8px;">
+    <div class="empty muted">Loading content…</div>
+  </div>
+
+  <div class="panel" style="margin-top:16px;">
+    <h3 style="margin-top:0">📝 Add New Rating (Trigger Demo)</h3>
+    <div style="display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-top:10px;">
+      <label class="muted small">Profile ID</label>
+      <input id="profileId" type="number" min="1" value="1" style="width:90px;padding:8px;border-radius:8px;border:1px solid rgba(255,255,255,0.04);">
+      <label class="muted small">Content ID</label>
+      <input id="contentId" type="number" min="1" value="1" style="width:90px;padding:8px;border-radius:8px;border:1px solid rgba(255,255,255,0.04);">
+      <label class="muted small">Rating</label>
+      <input id="rating" type="number" min="1" max="5" value="5" style="width:90px;padding:8px;border-radius:8px;border:1px solid rgba(255,255,255,0.04);">
+      <input id="review" type="text" placeholder="Short review (optional)" style="flex:1;padding:8px;border-radius:8px;border:1px solid rgba(255,255,255,0.04);">
+      <button id="submitRating" class="btn primary">Submit Rating</button>
+    </div>
+    <div id="ratingStatus" class="muted" style="margin-top:10px"></div>
+  </div>
+
+  <div class="panel" style="margin-top:16px;">
+    <h3 style="margin-top:0">📺 Record Watch Progress (Trigger Demo)</h3>
+    <div style="display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-top:10px;">
+      <label class="muted small">Profile ID</label>
+      <input id="watchProfileId" type="number" min="1" value="1" style="width:90px;padding:8px;border-radius:8px;border:1px solid rgba(255,255,255,0.04);">
+      <label class="muted small">Content ID</label>
+      <input id="watchContentId" type="number" min="1" value="1" style="width:90px;padding:8px;border-radius:8px;border:1px solid rgba(255,255,255,0.04);">
+      <label class="muted small">Progress (%)</label>
+      <input id="progress" type="number" min="0" max="100" value="50" style="width:90px;padding:8px;border-radius:8px;border:1px solid rgba(255,255,255,0.04);">
+      <button id="recordWatch" class="btn" style="background:linear-gradient(90deg,#06b6d4,#7c3aed);border:0;color:white;">Record Progress</button>
+    </div>
+    <div id="watchStatus" class="muted" style="margin-top:10px"></div>
+  </div>
+</section>
+{% endblock %}
+
+{% block scripts %}
+<script>
+  // Hook UI elements
+  const contentList = document.getElementById('contentList');
+  const refreshBtn = document.getElementById('refreshBtn');
+  const typeFilter = document.getElementById('typeFilter');
+  const searchInput = document.getElementById('searchInput');
+
+  // Simple in-memory cache for content details
+  const DETAILS_CACHE = {};
+
+  // Fetch all content
+  async function fetchContent() {
+    contentList.innerHTML = '<div class="empty muted">Loading content…</div>';
+    try {
+      const res = await fetch('/api/content/all');
+      const data = await res.json();
+      if (!Array.isArray(data)) {
+        contentList.innerHTML = `<div class="empty-state">Error: ${data.message || 'Invalid response'}</div>`;
+        return;
+      }
+      renderContent(data);
+    } catch (err) {
+      contentList.innerHTML = `<div class="empty-state">Network error: ${err.message}</div>`;
+    }
+  }
+
+  // Render content cards with inline details placeholder
+  function renderContent(items) {
+    const q = (searchInput.value || '').toLowerCase();
+    const type = (typeFilter.value || '');
+    const filtered = (items || []).filter(it => {
+      if (type && (it.Type || '').toLowerCase() !== type.toLowerCase()) return false;
+      if (q && !((it.Title || '').toLowerCase().includes(q))) return false;
+      return true;
+    });
+
+    if (!filtered.length) {
+      contentList.innerHTML = '<div class="empty muted">No content found</div>';
+      return;
+    }
+
+    const html = filtered.map(it => {
+      const rating = (typeof it.Content_Rating === 'number') ? it.Content_Rating.toFixed(2) : 'N/A';
+      const views = it.Total_Views ?? 0;
+      return `
+        <div class="content-card" data-content-id="${it.Content_Id}" style="display:flex;flex-direction:column;gap:8px;padding:12px;border-radius:8px;border:1px solid rgba(255,255,255,0.03);margin-bottom:10px">
+          <div style="display:flex;justify-content:space-between;align-items:center;">
+            <div class="content-details">
+              <div style="font-weight:700">[ID: ${it.Content_Id}] ${escapeHtml(it.Title)}</div>
+              <div class="muted small">${escapeHtml(it.Type)} • ${escapeHtml(it.Release_Year)} • ${escapeHtml(it.Language)}</div>
+            </div>
+
+            <div style="text-align:right;min-width:160px">
+      
+              <div style="color:#28a745;font-weight:700;margin-top:6px">👁 ${views} views</div>
+              <div style="margin-top:8px;display:flex;gap:8px;justify-content:flex-end">
+                <button class="btn ghost btn-details" data-id="${it.Content_Id}">Details</button>
+                <button class="btn primary btn-rate" data-id="${it.Content_Id}">Rate</button>
+              </div>
+            </div>
+          </div>
+
+          <!-- INLINE DETAILS AREA (initially hidden) -->
+          <div class="inline-details" style="display:none;background:rgba(0,0,0,0.03);padding:10px;border-radius:6px;border:1px solid rgba(255,255,255,0.02);">
+            <div class="details-body muted small">Click <strong>Details</strong> to load info.</div>
+          </div>
+        </div>
+      `;
+    }).join('');
+    contentList.innerHTML = html;
+
+    // Attach event listeners after DOM insertion
+    document.querySelectorAll('.btn-details').forEach(btn => {
+      btn.removeEventListener('click', handleDetailsClick);
+      btn.addEventListener('click', handleDetailsClick);
+    });
+
+    // rating button behavior: prefill rating form and scroll to it
+    document.querySelectorAll('.btn-rate').forEach(btn => {
+      btn.removeEventListener('click', handleRateShortcuts);
+      btn.addEventListener('click', handleRateShortcuts);
+    });
+  }
+
+  // When user clicks Details on a card
+  async function handleDetailsClick(ev) {
+    const btn = ev.currentTarget;
+    const contentId = btn.dataset.id;
+    const card = btn.closest('.content-card');
+    const detailsArea = card.querySelector('.inline-details');
+    const detailsBody = detailsArea.querySelector('.details-body');
+
+    // Toggle: if already visible, hide
+    if (detailsArea.style.display !== 'none') {
+      detailsArea.style.display = 'none';
+      return;
+    }
+
+    // Show loading UI
+    detailsArea.style.display = 'block';
+    detailsBody.innerHTML = '<div style="padding:8px">Loading details…</div>';
+
+    // If cached, use cache
+    if (DETAILS_CACHE[contentId]) {
+      detailsBody.innerHTML = DETAILS_CACHE[contentId];
+      // ensure it is visible in viewport
+      card.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      return;
+    }
+
+    try {
+      const resp = await fetch(`/api/content/details/${contentId}`);
+      const data = await resp.json();
+
+      if (!resp.ok || (data && data.status === 'error')) {
+        const msg = data && (data.message || data.error) ? (data.message || data.error) : 'Failed to load details';
+        detailsBody.innerHTML = `<div style="background:#ffecec;color:#a33;padding:8px;border-radius:6px">${escapeHtml(msg)}</div>`;
+        return;
+      }
+
+      // stored procedure may return multiple result sets combined into an array.
+      // Find the row that contains main content info (Title, Content_Id, etc.)
+      let main = null;
+      let actors = [];
+      if (Array.isArray(data) && data.length) {
+        // find first object that has Title or Content_Id
+        for (const d of data) {
+          if (d && (d.Title || d.Content_Id || d.Content_Rating !== undefined)) {
+            if (!main) main = d;
+            else {
+              if (Array.isArray(d)) {
+                // array of rows: check for actor rows
+                if (d.length && d[0] && (d[0].Actor_Name || d[0].actor_name)) {
+                  actors = actors.concat(d.map(a => a.Actor_Name || a.actor_name).filter(Boolean));
+                } else if (d.length && d[0] && (d[0].Title || d[0].Content_Id) && !main) {
+                  main = d[0];
+                }
+              } else if (d.Actor_Name) {
+                actors.push(d.Actor_Name);
+              }
+            }
+          } else if (Array.isArray(d)) {
+            if (d.length && d[0] && (d[0].Actor_Name || d[0].actor_name)) {
+              actors = actors.concat(d.map(a => a.Actor_Name || a.actor_name).filter(Boolean));
+            } else if (d.length && d[0] && (d[0].Title || d[0].Content_Id)) {
+              if (!main) main = d[0];
+            }
+          }
+        }
+      } else if (data && typeof data === 'object') {
+        main = data;
+      }
+
+      // Fallback: if still no main, but data[0] exists use that
+      if (!main && Array.isArray(data) && data.length) main = data[0];
+
+      // Build details HTML robustly
+      const title = main?.Title || main?.title || 'Untitled';
+      const typ = main?.Type || main?.type || '—';
+      const year = main?.Release_Year ?? main?.release_year ?? '—';
+      const language = main?.Language || main?.language || '—';
+      const rating = (main?.Content_Rating !== undefined && main.Content_Rating !== null) ? main.Content_Rating : 'N/A';
+      const views = main?.Total_Views ?? main?.total_views ?? 0;
+      const genre = main?.Genre || main?.genre || '—';
+      const totalRatings = main?.Total_Ratings ?? main?.total_ratings ?? '—';
+      const totalSeasons = main?.Total_Seasons ?? main?.total_seasons ?? '—';
+
+      let actorsHtml = 'N/A';
+      if (actors && actors.length) {
+        actorsHtml = actors.slice(0,6).map(a => escapeHtml(a)).join(', ');
+      }
+
+      const detailsHtml = `
+        <div style="display:flex;gap:12px;flex-wrap:wrap">
+          <div style="flex:1;min-width:220px">
+            <div style="font-weight:700">${escapeHtml(title)}</div>
+            <div class="muted small">${escapeHtml(typ)} • ${escapeHtml(year)} • ${escapeHtml(language)}</div>
+            <div style="margin-top:8px">Genre: <strong>${escapeHtml(genre)}</strong></div>
+            <div style="margin-top:8px">Actors: ${actorsHtml}</div>
+          </div>
+          <div style="min-width:150px;text-align:right">
+            <div style="font-size:18px;font-weight:800">⭐ ${rating}</div>
+            <div class="muted small">${views} views • ${totalRatings} ratings</div>
+            <div style="margin-top:12px">Seasons: <strong>${totalSeasons}</strong></div>
+            <div style="margin-top:8px"><button class="btn" onclick="openDetailsModal(${contentId})">Open Details Modal</button></div>
+          </div>
+        </div>
+      `;
+
+      // cache and show
+      DETAILS_CACHE[contentId] = detailsHtml;
+      detailsBody.innerHTML = detailsHtml;
+
+      // scroll card into view so details are visible
+      card.scrollIntoView({ behavior: 'smooth', block: 'center' });
+
+    } catch (err) {
+      detailsBody.innerHTML = `<div style="background:#ffecec;color:#a33;padding:8px;border-radius:6px">Network error: ${escapeHtml(err.message || err)}</div>`;
+    }
+  }
+
+  // Example helper to open a fuller modal if you want (optional)
+  function openDetailsModal(contentId) {
+    const html = DETAILS_CACHE[contentId] || 'Details not loaded yet';
+    const w = window.open('', '_blank', 'width=700,height=600');
+    w.document.write(`<html><head><title>Details</title></head><body><pre style="white-space:pre-wrap">${html}</pre></body></html>`);
+  }
+
+  // Small helper to open the rating panel quickly (prefill fields)
+  function handleRateShortcuts(ev) {
+    const contentId = ev.currentTarget.dataset.id;
+    document.getElementById('contentId').value = contentId;
+    const ratingTop = document.getElementById('submitRating');
+    if (ratingTop) ratingTop.scrollIntoView({ behavior: 'smooth', block: 'center' });
+  }
+
+  // Escape HTML helper
+  function escapeHtml(str) {
+    if (str === null || str === undefined) return '';
+    return String(str).replace(/[&<>"']/g, function(m){ return ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'})[m]; });
+  }
+
+  // Rating/Watch handlers (keeps your existing flows)
+  document.getElementById('submitRating').addEventListener('click', async () => {
+    const btn = document.getElementById('submitRating');
+    const profile_id = Number(document.getElementById('profileId').value);
+    const content_id = Number(document.getElementById('contentId').value);
+    const rating = Number(document.getElementById('rating').value);
+    const review = document.getElementById('review').value || '';
+    const status = document.getElementById('ratingStatus');
+    if (!profile_id || !content_id || !rating) {
+      status.innerHTML = '<div style="background:#fdd;padding:8px;border-radius:6px">Please fill required fields</div>';
+      return;
+    }
+    btn.disabled = true;
+    status.innerHTML = '<div style="background:#e6f7ff;padding:8px;border-radius:6px">Submitting rating...</div>';
+    try {
+      const resp = await fetch('/api/content/rate', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ profile_id, content_id, rating, review })
+      });
+      const res = await resp.json();
+      if (res.status === 'success') {
+        status.innerHTML = '<div style="background:#e6ffe6;padding:8px;border-radius:6px">' + (res.message || 'Rating added') + '</div>';
+        // refresh content list to show new rating
+        setTimeout(fetchContent, 600);
+        // invalidate cache for this content
+        DETAILS_CACHE[content_id] = null;
+      } else {
+        status.innerHTML = '<div style="background:#fdd;padding:8px;border-radius:6px">Error: ' + (res.message || 'Failed') + '</div>';
+      }
+    } catch (err) {
+      status.innerHTML = '<div style="background:#fdd;padding:8px;border-radius:6px">Network error: ' + err.message + '</div>';
+    } finally {
+      btn.disabled = false;
+    }
+  });
+
+  // Record watch progress handler
+  document.getElementById('recordWatch').addEventListener('click', async () => {
+    const btn = document.getElementById('recordWatch');
+    const profile_id = Number(document.getElementById('watchProfileId').value);
+    const content_id = Number(document.getElementById('watchContentId').value);
+    const progress = Number(document.getElementById('progress').value);
+    const status = document.getElementById('watchStatus');
+    if (!profile_id || !content_id || (progress === null || progress === undefined || isNaN(progress))) {
+      status.innerHTML = '<div style="background:#fdd;padding:8px;border-radius:6px">Please fill required fields</div>';
+      return;
+    }
+    btn.disabled = true;
+    status.innerHTML = '<div style="background:#e6f7ff;padding:8px;border-radius:6px">Recording progress...</div>';
+    try {
+      const resp = await fetch('/api/user/watch-progress', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ profile_id, content_id, progress })
+      });
+      const res = await resp.json();
+      if (res.status === 'success') {
+        status.innerHTML = '<div style="background:#e6ffe6;padding:8px;border-radius:6px">' + (res.message || 'Recorded') + '</div>';
+        setTimeout(fetchContent, 800);
+        DETAILS_CACHE[content_id] = null;
+      } else {
+        status.innerHTML = '<div style="background:#fdd;padding:8px;border-radius:6px">Error: ' + (res.message || 'Failed') + '</div>';
+      }
+    } catch (err) {
+      status.innerHTML = '<div style="background:#fdd;padding:8px;border-radius:6px">Network error: ' + err.message + '</div>';
+    } finally {
+      btn.disabled = false;
+    }
+  });
+
+  // Filters + refresh handlers
+  refreshBtn.addEventListener('click', fetchContent);
+  typeFilter.addEventListener('change', fetchContent);
+  searchInput.addEventListener('input', () => { setTimeout(fetchContent, 120); });
+
+  // initial load
+  document.addEventListener('DOMContentLoaded', fetchContent);
+</script>
+{% endblock %}   

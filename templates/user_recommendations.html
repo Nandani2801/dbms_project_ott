@@ -1,0 +1,302 @@
+{% extends 'user_base.html' %}
+{% block title %}Recommendations — OTT Studio{% endblock %}
+
+{% block content %}
+<section class="container" style="max-width:1100px;padding:18px;">
+  <div style="display:flex;justify-content:space-between;align-items:center;gap:12px;margin-bottom:12px;">
+    <div>
+      <h1 style="margin:0">🔮 Recommendations</h1>
+      <p class="muted" style="margin:6px 0 0 0">
+        View recommendations for a user (from <code>sp_get_user_recommendations</code>). You can inspect reasons and add items to a profile's watchlist.
+      </p>
+    </div>
+
+    <div style="display:flex;gap:8px;align-items:center;">
+      <label class="muted small" style="margin-right:6px;">User / Profile ID</label>
+      <input id="recUserId" type="number" min="1" value="1" style="width:110px;padding:8px;border-radius:8px;border:1px solid rgba(0,0,0,0.06);">
+      <button id="loadRecsBtn" class="btn primary">Load Recs</button>
+      <button id="regenRecsBtn" class="btn ghost" title="Ask DB to (re)generate recommendations if backend supports it">Regenerate</button>
+    </div>
+  </div>
+
+  <div class="panel" style="margin-bottom:16px;">
+    <h3 style="margin-top:0">Recommendations for profile <span id="shownProfile">1</span></h3>
+    <div id="recStatus" class="muted" style="margin-bottom:10px">Click <strong>Load Recs</strong> to fetch recommendations from <code>/api/recommendations/&lt;user_id&gt;</code>.</div>
+
+    <div id="recsContainer" style="min-height:140px">
+      <div class="empty muted">No recommendations loaded</div>
+    </div>
+  </div>
+
+  <div class="panel">
+    <h3 style="margin-top:0">Details / Actions</h3>
+    <div id="detailPane" style="min-height:120px" class="muted">Click a recommendation's "Details" or "Add to Watchlist".</div>
+  </div>
+</section>
+{% endblock %}
+
+{% block scripts %}
+<script>
+  // -------------------------
+  // Helper: normalize DB result
+  // paste this into each template <script> before usage (you asked where to paste it)
+  // Purpose: some backend calls return {'status':'success'} or [] or array.
+  // This helper ensures we always get an array for iteration.
+  // -------------------------
+  function normalizeResult(res) {
+    // If response is already an array -> return it
+    if (Array.isArray(res)) return res;
+
+    // If server returns object with status:error -> return empty array
+    if (res && typeof res === 'object') {
+      if (res.status === 'error') return { __error: true, message: res.message || 'Error' };
+      // If procedure returned {'status':'success'} (no rows) -> return []
+      const keys = Object.keys(res);
+      // If empty object or success message -> treat as empty
+      if (keys.length === 0 || (res.status === 'success' && keys.length === 1)) return [];
+      // If object is actually a single-row result (dictionary) -> wrap into array
+      // Heuristic: has fields like Title/Content_Id
+      if ('Content_Id' in res || 'Title' in res || 'User_Id' in res) return [res];
+      // If it contains a 'content' key that's an array, return it
+      for (const k of keys) {
+        if (Array.isArray(res[k])) return res[k];
+      }
+      // Fallback: try to convert to array of the object
+      return [res];
+    }
+
+    // Other cases -> empty
+    return [];
+  }
+
+  // -------------------------
+  // UI wiring
+  // -------------------------
+  const recUserId = document.getElementById('recUserId');
+  const loadRecsBtn = document.getElementById('loadRecsBtn');
+  const regenRecsBtn = document.getElementById('regenRecsBtn');
+  const recsContainer = document.getElementById('recsContainer');
+  const recStatus = document.getElementById('recStatus');
+  const shownProfile = document.getElementById('shownProfile');
+  const detailPane = document.getElementById('detailPane');
+
+  function showLoading(container, msg = 'Loading…') {
+    container.innerHTML = `<div class="empty muted">${msg}</div>`;
+  }
+
+  async function loadRecommendations() {
+    const userId = Number(recUserId.value || 0);
+    shownProfile.textContent = userId || '—';
+    if (!userId) {
+      recStatus.innerHTML = '<div style="background:#fdd;padding:8px;border-radius:6px">Enter a valid user/profile ID</div>';
+      return;
+    }
+
+    recStatus.innerHTML = `<div class="muted">Fetching recommendations for profile ${userId}…</div>`;
+    showLoading(recsContainer);
+
+    try {
+      const resp = await fetch(`/api/recommendations/${userId}`);
+      const data = await resp.json();
+      // normalize
+      const normalized = normalizeResult(data);
+      if (normalized && normalized.__error) {
+        recStatus.innerHTML = `<div style="background:#fdd;padding:8px;border-radius:6px">${normalized.message}</div>`;
+        recsContainer.innerHTML = '<div class="empty-state">No recommendations (error)</div>';
+        return;
+      }
+      if (!Array.isArray(normalized) || normalized.length === 0) {
+        recStatus.innerHTML = `<div style="background:#fff3cd;padding:8px;border-radius:6px">No recommendations found for profile ${userId}.</div>`;
+        recsContainer.innerHTML = '<div class="empty muted">No recommendations</div>';
+        return;
+      }
+
+      recStatus.innerHTML = `<div style="background:#e6f7ff;padding:8px;border-radius:6px">Showing ${normalized.length} recommendation(s).</div>`;
+
+      // build cards
+      const grid = document.createElement('div');
+      grid.style.display = 'grid';
+      grid.style.gridTemplateColumns = 'repeat(auto-fit,minmax(260px,1fr))';
+      grid.style.gap = '10px';
+
+      normalized.forEach((it, idx) => {
+        const contentId = it.Content_Id || it.content_id || it.contentId || null;
+        const title = it.Title || it.title || 'Untitled';
+        const type = it.Type || it.type || '';
+        const rating = (it.Content_Rating !== undefined && it.Content_Rating !== null) ? it.Content_Rating : '—';
+        const genre = it.Genre || it.genre || 'N/A';
+        const reason = it.Reason || it.reason || '';
+
+        const card = document.createElement('div');
+        card.className = 'card';
+        card.style.padding = '10px';
+        card.innerHTML = `
+          <div style="display:flex;justify-content:space-between;align-items:start;gap:8px">
+            <div style="flex:1">
+              <div style="font-weight:700;margin-bottom:6px">${idx+1}. ${escapeHtml(title)}</div>
+              <div class="muted small">${escapeHtml(type)} • ${escapeHtml(genre)}</div>
+              <div style="margin-top:8px"><small class="muted">Reason:</small> <div style="font-size:0.95em">${escapeHtml(reason || '—')}</div></div>
+            </div>
+            <div style="text-align:right;min-width:90px">
+              <div style="font-weight:700;color:var(--muted)">${rating}</div>
+              <div style="font-size:0.9em;margin-top:8px">
+                <button class="btn" onclick="viewDetails(${contentId || 'null'})" ${contentId? '' : 'disabled'}>Details</button>
+                <button class="btn primary" style="margin-top:6px" onclick="addToWatchlistPrompt(${contentId || 'null'})" ${contentId? '' : 'disabled'}>Add</button>
+              </div>
+            </div>
+          </div>
+        `;
+        grid.appendChild(card);
+      });
+
+      recsContainer.innerHTML = '';
+      recsContainer.appendChild(grid);
+
+    } catch (err) {
+      recStatus.innerHTML = `<div style="background:#fdd;padding:8px;border-radius:6px">Network error: ${err.message}</div>`;
+      recsContainer.innerHTML = `<div class="empty-state" style="color:#dc3545">Failed to load recommendations</div>`;
+    }
+  }
+
+  // Add to watchlist (shows a small prompt for Profile ID then calls /api/watchlist/add)
+  function addToWatchlistPrompt(contentId) {
+    if (!contentId) return alert('Content id missing');
+    const profileId = Number(prompt('Enter Profile ID to add to watchlist', recUserId.value || '1'));
+    if (!profileId) return;
+    addToWatchlist(profileId, contentId);
+  }
+
+  async function addToWatchlist(profileId, contentId) {
+    try {
+      const resp = await fetch('/api/watchlist/add', {
+        method: 'POST',
+        headers: {'Content-Type':'application/json'},
+        body: JSON.stringify({ profile_id: profileId, content_id: contentId })
+      });
+      const data = await resp.json();
+      if (data && data.status === 'success') {
+        detailPane.innerHTML = `<div style="background:#e6ffe6;padding:8px;border-radius:6px">${escapeHtml(data.message || 'Added to watchlist')}</div>`;
+      } else {
+        detailPane.innerHTML = `<div style="background:#fdd;padding:8px;border-radius:6px">Error: ${escapeHtml(data.message || 'Failed')}</div>`;
+      }
+    } catch (err) {
+      detailPane.innerHTML = `<div style="background:#fdd;padding:8px;border-radius:6px">Network error: ${err.message}</div>`;
+    }
+  }
+
+  // View content details using existing endpoint /api/content/details/<id>
+  async function viewDetails(contentId) {
+    if (!contentId) {
+      detailPane.innerHTML = '<div class="muted">No content id</div>';
+      return;
+    }
+    detailPane.innerHTML = '<div class="muted">Loading details…</div>';
+    try {
+      const resp = await fetch(`/api/content/details/${contentId}`);
+      const data = await resp.json();
+      const normalized = normalizeResult(data);
+      if (normalized && normalized.__error) {
+        detailPane.innerHTML = `<div style="background:#fdd;padding:8px;border-radius:6px">${normalized.message}</div>`;
+        return;
+      }
+      // sp_get_content_details returns multiple resultsets: first row = content meta, second = actors
+      // normalizeResult may wrap; handle both possibilities
+      let meta = null, actors = [];
+      if (Array.isArray(normalized) && normalized.length) {
+        // If two arrays were returned (common with stored_results), treat first as meta
+        if (Array.isArray(normalized[0]) && normalized[0].length > 0) {
+          meta = normalized[0][0];
+          if (Array.isArray(normalized[1])) actors = normalized[1];
+        } else if (normalized.length === 1 && typeof normalized[0] === 'object' && 'Content_Id' in normalized[0]) {
+          meta = normalized[0];
+        } else {
+          // If it's a wrapped single-object array
+          meta = Array.isArray(normalized) && normalized.length === 1 ? normalized[0] : null;
+        }
+      } else if (typeof data === 'object') {
+        meta = data;
+      }
+
+      if (!meta) {
+        detailPane.innerHTML = '<div class="empty-state">No details available</div>';
+        return;
+      }
+
+      const html = `
+        <div style="padding:10px;border-radius:6px">
+          <div style="display:flex;justify-content:space-between;align-items:flex-start">
+            <div>
+              <div style="font-weight:800">${escapeHtml(meta.Title || 'Untitled')}</div>
+              <div class="muted small">${escapeHtml(meta.Type || '')} • ${escapeHtml(meta.Release_Year || '')} • ${escapeHtml(meta.Language || '')}</div>
+              <div style="margin-top:8px">Genre: ${escapeHtml(meta.Genre || 'N/A')}</div>
+            </div>
+            <div style="text-align:right">
+              <div style="font-weight:800">${meta.Content_Rating ?? '—'}</div>
+              <div class="muted small" style="margin-top:6px">${meta.Total_Views ?? 0} views</div>
+            </div>
+          </div>
+
+          <div style="margin-top:10px">
+            <strong>Stats</strong>
+            <div class="muted small">Ratings: ${meta.Total_Ratings ?? '—'} • Seasons: ${meta.Total_Seasons ?? 0}</div>
+          </div>
+
+          <div style="margin-top:10px">
+            <strong>Actors</strong>
+            <div class="muted small">${actors && actors.length ? actors.map(a=>escapeHtml(a.Actor_Name || a)).join(', ') : 'N/A'}</div>
+          </div>
+        </div>
+      `;
+      detailPane.innerHTML = html;
+    } catch (err) {
+      detailPane.innerHTML = `<div style="background:#fdd;padding:8px;border-radius:6px">Network error: ${err.message}</div>`;
+    }
+  }
+
+  // Attempt to call server-side procedure to generate (insert) recommendations:
+  // *IMPORTANT*: app.py currently exposes GET /api/recommendations/<user_id> which calls sp_get_user_recommendations.
+  // If you want the UI button "Regenerate" to run sp_generate_recommendations, you need to add a backend route (example below).
+  // The frontend will attempt to POST to /api/recommendations/generate/<user_id> and will handle a 404/405 gracefully.
+  async function regenerateRecommendations() {
+    const userId = Number(recUserId.value || 0);
+    if (!userId) {
+      recStatus.innerHTML = '<div style="background:#fdd;padding:8px;border-radius:6px">Enter a valid profile ID</div>';
+      return;
+    }
+    recStatus.innerHTML = `<div class="muted">Requesting generation for profile ${userId}…</div>`;
+    try {
+      const resp = await fetch(`/api/recommendations/generate/${userId}`, { method: 'POST' });
+      if (resp.status === 404) {
+        recStatus.innerHTML = `<div style="background:#fff3cd;padding:8px;border-radius:6px">Backend route <code>/api/recommendations/generate/&lt;id&gt;</code> not available. Add an endpoint that calls <code>sp_generate_recommendations</code> to enable regeneration.</div>`;
+        return;
+      }
+      if (!resp.ok) {
+        const err = await resp.json().catch(()=>({message:'Unknown error'}));
+        recStatus.innerHTML = `<div style="background:#fdd;padding:8px;border-radius:6px">Failed: ${escapeHtml(err.message || 'Error')}</div>`;
+        return;
+      }
+      const data = await resp.json();
+      // If successful, automatically reload recommendations
+      recStatus.innerHTML = `<div style="background:#e6ffe6;padding:8px;border-radius:6px">${escapeHtml(data.message || 'Generation requested')}</div>`;
+      setTimeout(loadRecommendations, 600);
+    } catch (err) {
+      recStatus.innerHTML = `<div style="background:#fdd;padding:8px;border-radius:6px">Network error: ${err.message}</div>`;
+    }
+  }
+
+  // small helper to escape HTML
+  function escapeHtml(str) {
+    if (str === null || str === undefined) return '';
+    return String(str).replace(/[&<>"']/g, function(m){ return ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'})[m]; });
+  }
+
+  // events
+  loadRecsBtn && loadRecsBtn.addEventListener('click', loadRecommendations);
+  regenRecsBtn && regenRecsBtn.addEventListener('click', regenerateRecommendations);
+
+  // auto-load on open
+  document.addEventListener('DOMContentLoaded', function(){
+    loadRecommendations();
+  });
+</script>
+{% endblock %}

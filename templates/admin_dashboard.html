@@ -1,0 +1,234 @@
+{% extends 'admin_base.html' %}
+{% block title %}Dashboard — OTT Studio{% endblock %}
+
+{% block content %}
+<section class="grid grid-3">
+  <div class="card">
+    <div class="card-title">Top Rated</div>
+    <div class="card-value" id="topRatedCount">—</div>
+    <div class="muted small">/api/content/top-rated</div>
+  </div>
+  <div class="card">
+    <div class="card-title">Popular</div>
+    <div class="card-value" id="popularCount">—</div>
+    <div class="muted small">/api/content/popular</div>
+  </div>
+  <div class="card">
+    <div class="card-title">Genres</div>
+    <div class="card-value" id="genreCount">—</div>
+    <div class="muted small">/api/genres</div>
+  </div>
+</section>
+
+<section class="panel" style="margin-top:16px;">
+  <div class="panel-head">
+    <h3>Library</h3>
+    <div class="panel-actions">
+      <select id="filterType" class="select" aria-label="Filter content type">
+        <option value="">All</option>
+        <option value="Movie">Movie</option>
+        <option value="Series">Series</option>
+      </select>
+      <button id="refreshBtn" class="btn primary">Refresh</button>
+    </div>
+  </div>
+
+  <div class="table-wrap" style="margin-top:12px;">
+    <table class="table" id="contentTable" role="table" aria-label="Content table">
+      <thead>
+        <tr>
+          <th>Title</th><th>Type</th><th>Year</th><th>Lang</th><th>Views</th>
+        </tr>
+      </thead>
+      <tbody id="contentBody">
+        <tr class="empty"><td colspan="5" class="muted">Loading…</td></tr>
+      </tbody>
+    </table>
+  </div>
+</section>
+
+<section class="panel small-grid" style="margin-top:16px;">
+  <div>
+    <h4>Recent SQL scripts</h4>
+    <ul id="sqlList" class="list muted">
+      <li class="muted">Loading…</li>
+    </ul>
+  </div>
+  <div>
+    <h4>Activity</h4>
+    <pre id="logArea" class="log muted">Ready</pre>
+  </div>
+</section>
+{% endblock %}
+
+{% block scripts %}
+<script>
+  async function normalizeResult(response) {
+    const text = await response.text();
+    let data;
+    try { data = text ? JSON.parse(text) : null; } catch (e) { data = text; }
+
+    if (Array.isArray(data)) return data;
+    if (data && typeof data === 'object' && data.status === 'error') {
+      throw new Error(data.message || 'Server returned error');
+    }
+    return data;
+  }
+
+  const topRatedCountEl = document.getElementById('topRatedCount');
+  const popularCountEl = document.getElementById('popularCount');
+  const genreCountEl = document.getElementById('genreCount');
+  const contentBody = document.getElementById('contentBody');
+  const refreshBtn = document.getElementById('refreshBtn');
+  const filterType = document.getElementById('filterType');
+  const sqlList = document.getElementById('sqlList');
+  const logArea = document.getElementById('logArea');
+
+  function log(msg) {
+    const ts = new Date().toLocaleTimeString();
+    logArea.textContent = `[${ts}] ${msg}\n` + logArea.textContent;
+  }
+
+  async function loadCounts() {
+    try {
+      const topResp = await fetch('/api/content/top-rated?limit=50');
+      const top = await normalizeResult(topResp);
+      topRatedCountEl.textContent = Array.isArray(top) ? top.length : '—';
+
+      const popResp = await fetch('/api/content/popular?limit=50');
+      const pop = await normalizeResult(popResp);
+      popularCountEl.textContent = Array.isArray(pop) ? pop.length : '—';
+
+      const gResp = await fetch('/api/genres');
+      const genres = await normalizeResult(gResp);
+      genreCountEl.textContent = Array.isArray(genres) ? genres.length : '—';
+
+      log('Metrics loaded');
+    } catch (err) {
+      console.error(err);
+      log('Error loading metrics: ' + err.message);
+      topRatedCountEl.textContent = '—';
+      popularCountEl.textContent = '—';
+      genreCountEl.textContent = '—';
+    }
+  }
+
+  async function loadLibrary() {
+    contentBody.innerHTML = `<tr class="empty"><td colspan="5" class="muted">Loading…</td></tr>`;
+    try {
+      const resp = await fetch('/api/content/all');
+      const data = await normalizeResult(resp);
+
+      if (!Array.isArray(data)) {
+        contentBody.innerHTML = `<tr><td colspan="5" class="muted">Unexpected response</td></tr>`;
+        log('Unexpected /api/content/all response');
+        return;
+      }
+
+      const typeFilterValue = (filterType.value || '').toLowerCase();
+
+      const rows = data
+        .filter(it => {
+          if (typeFilterValue && ((it.Type || '').toLowerCase() !== typeFilterValue)) return false;
+          return true;
+        })
+        .slice(0, 200);
+
+      if (!rows.length) {
+        contentBody.innerHTML = `<tr class="empty"><td colspan="5" class="muted">No content found</td></tr>`;
+        return;
+      }
+
+      contentBody.innerHTML = rows.map(it => {
+        const title = escapeHtml(it.Title || 'Untitled');
+        const type = escapeHtml(it.Type || '');
+        const year = escapeHtml(it.Release_Year || '');
+        const lang = escapeHtml(it.Language || '');
+        const views = it.Total_Views ?? 0;
+
+        return `<tr>
+          <td style="max-width:420px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${title}</td>
+          <td>${type}</td>
+          <td>${year}</td>
+          <td>${lang}</td>
+          <td style="text-align:right">${views}</td>
+        </tr>`;
+      }).join('');
+
+      log('Library loaded (' + rows.length + ' rows)');
+    } catch (err) {
+      console.error(err);
+      contentBody.innerHTML = `<tr><td colspan="5" class="muted">Error loading content: ${escapeHtml(err.message)}</td></tr>`;
+      log('Error loading library: ' + err.message);
+    }
+  }
+
+  async function loadSqlList() {
+    sqlList.innerHTML = '<li class="muted">Loading…</li>';
+    try {
+      const resp = await fetch('/api/sqls');
+      const data = await normalizeResult(resp);
+
+      if (!Array.isArray(data) || data.length === 0) {
+        sqlList.innerHTML = '<li class="muted">No SQL files found</li>';
+        return;
+      }
+
+      sqlList.innerHTML = data.slice(0, 12).map(s => {
+        const name = escapeHtml(s.name || s.path || s);
+        return `<li><a href="#" onclick="previewSql(event,'${encodeURIComponent(s.path || s.name)}')">${name}</a></li>`;
+      }).join('');
+
+      log('SQL list loaded');
+    } catch (err) {
+      sqlList.innerHTML = `<li class="muted">Error: ${escapeHtml(err.message)}</li>`;
+      log('Error loading SQL list: ' + err.message);
+    }
+  }
+
+  async function previewSql(ev, path) {
+    ev.preventDefault();
+    try {
+      const decoded = decodeURIComponent(path);
+      const resp = await fetch('/api/sql/' + decoded);
+      const data = await normalizeResult(resp);
+
+      if (data && data.content) {
+        const preview = data.content.slice(0, 800).replace(/\n/g, '\n');
+        log('SQL preview: ' + (data.name || '') + '\n' + preview.replace(/\n/g, ' '));
+        alert('Preview loaded into Activity log (top).');
+      } else {
+        log('No content for SQL: ' + decoded);
+        alert('No preview available');
+      }
+    } catch (err) {
+      log('Error previewing SQL: ' + err.message);
+      alert('Error previewing SQL: ' + err.message);
+    }
+  }
+
+  function escapeHtml(s) {
+    if (s === null || s === undefined) return '';
+    return String(s).replace(/[&<>"'`=\/]/g, function (c) {
+      return {
+        '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;',
+        "'": '&#39;', '/': '&#x2F;', '`': '&#x60;', '=': '&#x3D;'
+      }[c];
+    });
+  }
+
+  refreshBtn.addEventListener('click', () => {
+    loadCounts();
+    loadLibrary();
+    loadSqlList();
+  });
+
+  filterType.addEventListener('change', loadLibrary);
+
+  document.addEventListener('DOMContentLoaded', function() {
+    loadCounts();
+    loadLibrary();
+    loadSqlList();
+  });
+</script>
+{% endblock %}

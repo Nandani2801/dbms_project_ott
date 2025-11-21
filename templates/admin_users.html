@@ -1,0 +1,276 @@
+{% extends 'admin_base.html' %}
+{% block title %}Users — OTT Studio{% endblock %}
+
+{% block content %}
+<section class="container" style="max-width:1100px;padding:18px;">
+  <div style="display:flex;justify-content:space-between;align-items:center;gap:12px;margin-bottom:12px;">
+    <div>
+      <h1 style="margin:0">👥 Users</h1>
+      <p class="muted" style="margin:6px 0 0 0">List of users with subscription status. Use actions to view subscription details, see watch summary, or trigger a manual renewal (calls <code>sp_renew_subscription</code>).</p>
+    </div>
+
+    <div style="display:flex;gap:8px;align-items:center">
+      <input id="userSearch" placeholder="Search by name or email..." style="min-width:260px;padding:8px;border-radius:8px;border:1px solid rgba(0,0,0,0.06)" />
+      <select id="statusFilter" class="select">
+        <option value="">All statuses</option>
+        <option value="Active">Active</option>
+        <option value="Expired">Expired</option>
+      </select>
+      <button id="loadUsersBtn" class="btn">Refresh</button>
+    </div>
+  </div>
+
+  <div class="panel" style="padding:12px;margin-bottom:14px;">
+    <div style="overflow:auto">
+      <table class="table" style="width:100%;min-width:800px">
+        <thead>
+          <tr>
+            <th style="width:60px">User ID</th>
+            <th>Name / Email</th>
+            <th style="width:140px">Plan</th>
+            <th style="width:120px">Expires</th>
+            <th style="width:90px">Status</th>
+            <th style="width:160px">Actions</th>
+          </tr>
+        </thead>
+        <tbody id="usersBody">
+          <tr><td colspan="6" class="muted">Loading users…</td></tr>
+        </tbody>
+      </table>
+    </div>
+  </div>
+
+  <div class="panel" id="userDetailPanel">
+    <h3 style="margin-top:0">Selected User</h3>
+    <div id="userDetail" class="muted">Select a user to view subscription details and watch summary.</div>
+  </div>
+</section>
+{% endblock %}
+
+{% block scripts %}
+<script>
+  // ---------------------------------------------------
+  // normalizeResult
+  // Helper: normalizes various shapes of API responses:
+  // - returns arrays as-is
+  // - if stored-proc returns multiple result sets, try to extract the first array
+  // - returns an object {__error:true, message} for API error payloads
+  // ---------------------------------------------------
+  function normalizeResult(res) {
+    if (Array.isArray(res)) return res;
+    if (!res || typeof res !== 'object') return [];
+    if (res.status === 'error') return { __error: true, message: res.message || 'Error' };
+    // if procedure returned single-row object
+    const keys = Object.keys(res);
+    // common shape: { field: value } -> wrap
+    if (keys.length > 0 && !keys.some(k => Array.isArray(res[k]))) {
+      // heuristically treat as single record
+      if ('User_Id' in res || 'Name' in res || 'Email' in res) return [res];
+    }
+    // if object contains arrays, return the first array we find
+    for (const k of keys) {
+      if (Array.isArray(res[k])) return res[k];
+    }
+    // fallback: wrap object
+    return [res];
+  }
+
+  // -------------------------
+  // UI refs
+  // -------------------------
+  const usersBody = document.getElementById('usersBody');
+  const userSearch = document.getElementById('userSearch');
+  const statusFilter = document.getElementById('statusFilter');
+  const loadUsersBtn = document.getElementById('loadUsersBtn');
+  const userDetail = document.getElementById('userDetail');
+
+  // Escape helper for safe HTML insertion
+  function escapeHtml(str) {
+    if (str === null || str === undefined) return '';
+    return String(str).replace(/[&<>"']/g, function(m){ return ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'})[m]; });
+  }
+
+  // Fetch and render user list
+  async function loadUsers() {
+    usersBody.innerHTML = `<tr><td colspan="6" class="muted">Loading users…</td></tr>`;
+    try {
+      const resp = await fetch('/api/users/all');
+      const raw = await resp.json();
+      const data = normalizeResult(raw);
+
+      if (data && data.__error) {
+        usersBody.innerHTML = `<tr><td colspan="6" style="color:#dc3545;padding:12px">${escapeHtml(data.message)}</td></tr>`;
+        return;
+      }
+
+      if (!Array.isArray(data) || data.length === 0) {
+        usersBody.innerHTML = `<tr><td colspan="6" class="muted">No users found</td></tr>`;
+        return;
+      }
+
+      // apply client-side filters
+      const q = (userSearch.value || '').toLowerCase().trim();
+      const status = (statusFilter.value || '').toLowerCase();
+      let filtered = data.slice();
+      if (q) {
+        filtered = filtered.filter(u => (u.Name || '').toLowerCase().includes(q) || (u.Email || '').toLowerCase().includes(q));
+      }
+      if (status) {
+        filtered = filtered.filter(u => ((u.Status || '') + '').toLowerCase() === status);
+      }
+
+      // build rows
+      usersBody.innerHTML = '';
+      filtered.forEach(u => {
+        const uid = u.User_Id ?? u.UserId ?? '';
+        const name = escapeHtml(u.Name || '—');
+        const email = escapeHtml(u.Email || '—');
+        const plan = escapeHtml(u.Plan_Name || (u.PlanName || '—'));
+        const expires = escapeHtml(u.Subscription_End_Date || '—');
+        const statusText = u.Status || ( (u.Subscription_End_Date && new Date(u.Subscription_End_Date) >= new Date()) ? 'Active' : 'Expired' );
+        const statusColor = (statusText === 'Active') ? '#28a745' : '#dc3545';
+
+        const tr = document.createElement('tr');
+        tr.innerHTML = `
+          <td style="padding:10px;font-weight:700">${uid}</td>
+          <td style="padding:10px">
+            <div style="font-weight:700">${name}</div>
+            <div class="muted small">${email}</div>
+          </td>
+          <td style="padding:10px">${plan}</td>
+          <td style="padding:10px">${expires}</td>
+          <td style="padding:10px"><span style="display:inline-block;padding:6px 8px;border-radius:8px;background:${statusColor}22;color:${statusColor};font-weight:700">${statusText}</span></td>
+          <td style="padding:10px">
+            <div style="display:flex;gap:8px">
+              <button class="btn" onclick="viewSubscription(${uid})">Subscription</button>
+              <button class="btn ghost" onclick="viewWatchSummary(${uid})">Watch</button>
+              <button class="btn primary" onclick="promptRenew(${uid})">Renew</button>
+            </div>
+          </td>
+        `;
+        usersBody.appendChild(tr);
+      });
+
+    } catch (err) {
+      usersBody.innerHTML = `<tr><td colspan="6" style="color:#dc3545;padding:12px">Network error: ${escapeHtml(err.message)}</td></tr>`;
+    }
+  }
+
+  // View subscription info for a user
+  async function viewSubscription(userId) {
+    if (!userId) return;
+    userDetail.innerHTML = '<div class="muted">Loading subscription info…</div>';
+    try {
+      const resp = await fetch(`/api/subscription/info/${userId}`);
+      const data = await resp.json();
+      const norm = normalizeResult(data);
+      if (norm && norm.__error) {
+        userDetail.innerHTML = `<div style="color:#dc3545">${escapeHtml(norm.message)}</div>`;
+        return;
+      }
+      if (!Array.isArray(norm) || norm.length === 0) {
+        userDetail.innerHTML = `<div class="muted">No subscription info found for user ${userId}</div>`;
+        return;
+      }
+      const sub = norm[0];
+      const active = sub.Days_Remaining !== null && sub.Days_Remaining >= 0;
+      const border = active ? '2px solid #28a745' : '2px solid #dc3545';
+      const bg = active ? '#e6ffe6' : '#fff0f0';
+      userDetail.innerHTML = `
+        <div style="padding:12px;border-radius:8px;border:${border};background:${bg}">
+          <div style="display:flex;justify-content:space-between;align-items:center">
+            <div>
+              <strong>${escapeHtml(sub.Name || 'User')}</strong> &lt;${escapeHtml(sub.Email || '—')}&gt;
+              <div class="muted small">${escapeHtml(sub.Plan_Name || sub.PlanName || '—')} • ₹${sub.Price ?? '—'}</div>
+            </div>
+            <div style="text-align:right">
+              <div style="font-weight:800;color:${active ? '#28a745' : '#dc3545'}">${active ? 'Active' : 'Expired'}</div>
+              <div class="muted small">${sub.Days_Remaining !== null ? (sub.Days_Remaining + ' days left') : 'N/A'}</div>
+            </div>
+          </div>
+          <div style="margin-top:10px">
+            <table style="width:100%;border-collapse:collapse;">
+              <tr><td style="padding:6px;font-weight:600;width:40%">Start Date</td><td style="padding:6px">${escapeHtml(sub.Subscription_Start_Date || '—')}</td></tr>
+              <tr><td style="padding:6px;font-weight:600">End Date</td><td style="padding:6px">${escapeHtml(sub.Subscription_End_Date || '—')}</td></tr>
+              <tr><td style="padding:6px;font-weight:600">Last Renewal</td><td style="padding:6px">${escapeHtml(sub.Last_Renewal_Date || '—')}</td></tr>
+            </table>
+          </div>
+        </div>
+      `;
+    } catch (err) {
+      userDetail.innerHTML = `<div style="color:#dc3545">Network error: ${escapeHtml(err.message)}</div>`;
+    }
+  }
+
+  // View watch summary for a user (sp_user_watch_summary)
+  async function viewWatchSummary(userId) {
+    if (!userId) return;
+    userDetail.innerHTML = '<div class="muted">Loading watch summary…</div>';
+    try {
+      const resp = await fetch(`/api/user/summary/${userId}`);
+      const data = await resp.json();
+      const norm = normalizeResult(data);
+      if (norm && norm.__error) {
+        userDetail.innerHTML = `<div style="color:#dc3545">${escapeHtml(norm.message)}</div>`;
+        return;
+      }
+      if (!Array.isArray(norm) || norm.length === 0) {
+        userDetail.innerHTML = '<div class="muted">No watch history for this user</div>';
+        return;
+      }
+
+      let html = `<div style="display:flex;flex-direction:column;gap:8px">`;
+      norm.forEach(row => {
+        html += `<div style="padding:8px;border-radius:6px;border:1px solid rgba(0,0,0,0.04);display:flex;justify-content:space-between;align-items:center">
+          <div>
+            <div style="font-weight:700">${escapeHtml(row.Content_Title || row.Title || '')}</div>
+            <div class="muted small">${escapeHtml(row.Profile_Name || '')} • Progress: ${row.Progress ?? '—'}%</div>
+          </div>
+          <div class="muted small">${escapeHtml(row.Watch_Date || '')}</div>
+        </div>`;
+      });
+      html += `</div>`;
+      userDetail.innerHTML = html;
+    } catch (err) {
+      userDetail.innerHTML = `<div style="color:#dc3545">Network error: ${escapeHtml(err.message)}</div>`;
+    }
+  }
+
+  // Prompt and call sp_renew_subscription via /api/subscription/renew
+  async function promptRenew(userId) {
+    if (!userId) return;
+    const method = prompt('Enter payment method to renew (Credit Card / UPI / PayPal / Debit Card)', 'Credit Card');
+    if (!method) return;
+    const confirmRenew = confirm(`Renew subscription for User ${userId} using ${method}?`);
+    if (!confirmRenew) return;
+
+    try {
+      const resp = await fetch('/api/subscription/renew', {
+        method: 'POST',
+        headers: {'Content-Type':'application/json'},
+        body: JSON.stringify({ user_id: userId, payment_method: method })
+      });
+      const data = await resp.json();
+      if (resp.ok && data.status === 'success') {
+        alert(`✅ ${data.message}`);
+        // refresh list + detail
+        setTimeout(() => { loadUsers(); viewSubscription(userId); }, 600);
+      } else {
+        alert(`❌ ${data.message || 'Renewal failed'}`);
+      }
+    } catch (err) {
+      alert('Network error: ' + err.message);
+    }
+  }
+
+  // Attach handlers
+  loadUsersBtn && loadUsersBtn.addEventListener('click', loadUsers);
+  userSearch && userSearch.addEventListener('input', function(){ setTimeout(loadUsers, 180); });
+  statusFilter && statusFilter.addEventListener('change', loadUsers);
+
+  // initial load
+  document.addEventListener('DOMContentLoaded', () => {
+    loadUsers();
+  });
+</script>
+{% endblock %}

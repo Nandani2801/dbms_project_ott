@@ -1,0 +1,221 @@
+{% extends 'user_base.html' %}
+{% block title %}Watchlist — OTT Studio{% endblock %}
+
+{% block content %}
+<section class="container" style="max-width:1200px;padding:18px;">
+  <div style="display:flex;justify-content:space-between;align-items:center;gap:12px;margin-bottom:12px;">
+    <div>
+      <h1 style="margin:0">⭐ My Watchlist</h1>
+      <p class="muted" style="margin:6px 0 0 0">Manage your profile's watchlist — add items or remove them. Uses your existing watchlist APIs.</p>
+    </div>
+    <div>
+      <button id="refreshWatchBtn" class="btn ghost">Refresh</button>
+    </div>
+  </div>
+
+  <div class="panel" style="margin-bottom:14px;">
+    <div style="display:flex;flex-wrap:wrap;gap:10px;align-items:center">
+      <label class="muted small" for="profileId">Profile ID</label>
+      <input id="profileId" type="number" min="1" value="1" style="width:110px;padding:8px;border-radius:8px;border:1px solid rgba(255,255,255,0.04)">
+      <button id="loadWatchBtn" class="btn">Load Watchlist</button>
+    </div>
+  </div>
+
+  <div class="panel" style="margin-bottom:16px;">
+    <h3 style="margin-top:0">➕ Add to Watchlist</h3>
+    <div style="display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-top:10px">
+      <label class="muted small" for="addProfileId">Profile ID</label>
+      <input id="addProfileId" type="number" min="1" value="1" style="width:100px;padding:8px;border-radius:8px;border:1px solid rgba(255,255,255,0.04)">
+
+      <label class="muted small" for="addContentId">Content ID</label>
+      <input id="addContentId" type="number" min="1" value="1" style="width:100px;padding:8px;border-radius:8px;border:1px solid rgba(255,255,255,0.04)">
+
+      <button id="addWatchBtn" class="btn primary">Add to Watchlist</button>
+    </div>
+    <div id="addStatus" class="muted" style="margin-top:10px" aria-live="polite"></div>
+  </div>
+
+  <div class="panel">
+    <h3 style="margin-top:0">Your Watchlist</h3>
+    <div id="watchlistContainer" style="min-height:120px" aria-live="polite">
+      <div class="empty muted">Select a profile and click "Load Watchlist"</div>
+    </div>
+  </div>
+</section>
+{% endblock %}
+
+{% block scripts %}
+<script>
+  // normalizeResult: safe JSON parsing + unified error handling
+  async function normalizeResult(response) {
+    const text = await response.text();
+    if (!text) return null;
+    let data;
+    try {
+      data = JSON.parse(text);
+    } catch (e) {
+      // Response wasn't JSON — return raw text
+      return text;
+    }
+    // If API uses {status: 'error'} payload, throw an Error to unify handling
+    if (data && typeof data === 'object' && data.status === 'error') {
+      const msg = data.message || data.error || 'Server returned an error';
+      throw new Error(msg);
+    }
+    return data;
+  }
+
+  const loadBtn = document.getElementById('loadWatchBtn');
+  const refreshBtn = document.getElementById('refreshWatchBtn');
+  const addBtn = document.getElementById('addWatchBtn');
+  const watchlistContainer = document.getElementById('watchlistContainer');
+  const addStatus = document.getElementById('addStatus');
+
+  // small helper to avoid XSS when injecting values
+  function escapeHtml(str) {
+    if (str === null || str === undefined) return '';
+    return String(str).replace(/[&<>"'`=\/]/g, function (c) {
+      return {
+        '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;',
+        "'": '&#39;', '/': '&#x2F;', '`': '&#x60;', '=': '&#x3D;'
+      }[c];
+    });
+  }
+
+  function showTempStatus(el, message, type='info') {
+    const bg = type === 'error' ? '#ffe6e6' : (type === 'success' ? '#e6ffe6' : '#e6f7ff');
+    const color = type === 'error' ? '#b00020' : (type === 'success' ? '#166534' : '#0f172a');
+    el.innerHTML = `<div style="background:${bg};color:${color};padding:8px;border-radius:6px">${escapeHtml(message)}</div>`;
+  }
+
+  async function loadWatchlist(profileId) {
+    const pid = profileId ?? Number(document.getElementById('profileId').value || 0);
+    if (!pid) {
+      watchlistContainer.innerHTML = '<div class="empty-state" style="color:#dc3545;padding:12px;border-radius:6px">Enter a valid profile ID</div>';
+      return;
+    }
+    watchlistContainer.innerHTML = '<div class="empty muted">Loading watchlist…</div>';
+
+    try {
+      const resp = await fetch(`/api/watchlist/${pid}`);
+      const data = await normalizeResult(resp);
+
+      if (!resp.ok) {
+        // If API returned error object or plain text, normalizeResult will throw or return text
+        const msg = (typeof data === 'string') ? data : (data && data.message ? data.message : 'Failed to load watchlist');
+        throw new Error(msg);
+      }
+
+      if (!Array.isArray(data) || data.length === 0) {
+        watchlistContainer.innerHTML = '<div class="empty-state">No items in watchlist</div>';
+        return;
+      }
+
+      // Render grid cards
+      const grid = document.createElement('div');
+      grid.className = 'watchlist-grid';
+      data.forEach(item => {
+        const card = document.createElement('div');
+        card.className = 'watchlist-card';
+        card.innerHTML = `
+          <div style="display:flex;justify-content:space-between;align-items:start;gap:12px">
+            <div style="flex:1">
+              <div style="font-weight:700">${escapeHtml(item.Title || 'Untitled')}</div>
+              <div class="muted small" style="margin-top:6px">${escapeHtml(item.Type || '')} • ${escapeHtml(item.Release_Year || '')} • ${escapeHtml(item.Language || '')}</div>
+              <div class="muted small" style="margin-top:6px">Genre: ${escapeHtml(item.Genre || 'N/A')}</div>
+              <div style="margin-top:8px" class="card-rating">⭐ ${item.Content_Rating ?? 'N/A'}</div>
+            </div>
+            <div style="min-width:120px;text-align:right">
+              <div class="muted small">Added</div>
+              <div style="font-weight:700">${escapeHtml(item.Added_Date || '—')}</div>
+              <button class="btn remove-btn" style="margin-top:10px;background:#dc3545;border:0;color:#fff;padding:8px 10px;border-radius:8px" onclick="removeFromWatchlist(${Number(item.Watchlist_Id)})">Remove</button>
+            </div>
+          </div>
+        `;
+        grid.appendChild(card);
+      });
+      watchlistContainer.innerHTML = '';
+      watchlistContainer.appendChild(grid);
+    } catch (err) {
+      watchlistContainer.innerHTML = `<div class="empty-state" style="color:#dc3545">Error: ${escapeHtml(err.message || String(err))}</div>`;
+    }
+  }
+
+  async function addToWatchlist() {
+    const profileId = Number(document.getElementById('addProfileId').value);
+    const contentId = Number(document.getElementById('addContentId').value);
+    if (!profileId || !contentId) {
+      showTempStatus(addStatus, 'Please provide Profile ID and Content ID', 'error');
+      return;
+    }
+    addBtn.disabled = true;
+    showTempStatus(addStatus, 'Adding…', 'info');
+    try {
+      const resp = await fetch('/api/watchlist/add', {
+        method: 'POST',
+        headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify({ profile_id: profileId, content_id: contentId })
+      });
+      const data = await normalizeResult(resp);
+
+      if (!resp.ok) {
+        const msg = (typeof data === 'string') ? data : (data && data.message ? data.message : 'Failed to add');
+        throw new Error(msg);
+      }
+
+      if (data && data.status === 'success') {
+        showTempStatus(addStatus, data.message || 'Added to watchlist', 'success');
+        // reload if same profile currently loaded
+        const current = Number(document.getElementById('profileId').value);
+        if (current === profileId) setTimeout(() => loadWatchlist(profileId), 500);
+      } else {
+        // some endpoints return {status:'success'} or plain text - handle both
+        const msg = (data && data.message) ? data.message : 'Added (server returned unexpected payload)';
+        showTempStatus(addStatus, msg, 'info');
+      }
+    } catch (err) {
+      showTempStatus(addStatus, err.message || 'Network error', 'error');
+    } finally {
+      addBtn.disabled = false;
+      setTimeout(() => { addStatus.innerHTML = ''; }, 3500);
+    }
+  }
+
+  async function removeFromWatchlist(watchlistId) {
+    if (!confirm('Remove this item from watchlist?')) return;
+    try {
+      const resp = await fetch(`/api/watchlist/remove/${watchlistId}`, { method: 'DELETE' });
+      const data = await normalizeResult(resp);
+
+      if (!resp.ok) {
+        const msg = (typeof data === 'string') ? data : (data && data.message ? data.message : 'Failed to remove');
+        throw new Error(msg);
+      }
+
+      if (data && data.status === 'success') {
+        // reload current profile list
+        const current = Number(document.getElementById('profileId').value || 0);
+        loadWatchlist(current);
+      } else {
+        alert('Removed (server returned unexpected payload)');
+        const current = Number(document.getElementById('profileId').value || 0);
+        loadWatchlist(current);
+      }
+    } catch (err) {
+      alert('Error removing item: ' + (err.message || 'Network error'));
+    }
+  }
+
+  // attach events
+  loadBtn && loadBtn.addEventListener('click', () => loadWatchlist());
+  refreshBtn && refreshBtn.addEventListener('click', () => loadWatchlist());
+  addBtn && addBtn.addEventListener('click', addToWatchlist);
+
+  // optional: auto-load on page open
+  document.addEventListener('DOMContentLoaded', () => {
+    // load default profile
+    const defaultProfile = Number(document.getElementById('profileId').value || 0);
+    if (defaultProfile) loadWatchlist(defaultProfile);
+  });
+</script>
+{% endblock %}

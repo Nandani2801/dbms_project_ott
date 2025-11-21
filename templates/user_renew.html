@@ -1,0 +1,196 @@
+{% extends 'user_base.html' %}
+{% block title %}Renew Subscription — OTT Studio{% endblock %}
+
+{% block content %}
+<section class="container" style="max-width:900px;padding:18px;">
+  <div style="display:flex;justify-content:space-between;align-items:center;gap:16px;margin-bottom:12px;">
+    <div>
+      <h1 style="margin:0">💳 Renew Subscription</h1>
+      <p class="muted" style="margin:6px 0 0 0">Renew your subscription to continue enjoying OTT Studio</p>
+    </div>
+
+    <div>
+      <div style="text-align:right;">
+        <div class="muted small">Available plans</div>
+        <div style="display:flex;gap:8px;margin-top:8px;justify-content:flex-end">
+          <span class="btn ghost" style="padding:6px 10px;border-radius:8px">Basic ₹199</span>
+          <span class="btn ghost" style="padding:6px 10px;border-radius:8px">Standard ₹299</span>
+          <span class="btn ghost" style="padding:6px 10px;border-radius:8px">Premium ₹499</span>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div class="panel" style="margin-bottom:18px;">
+    <h3 style="margin-top:0">🔄 Renew Your Subscription</h3>
+
+    <div style="display:flex;flex-wrap:wrap;gap:12px;align-items:center;margin-top:12px">
+      <label class="muted small" for="paymentMethod">Payment Method</label>
+      <select id="paymentMethod" class="select" style="min-width:160px">
+        <option>Credit Card</option>
+        <option>Debit Card</option>
+        <option>UPI</option>
+        <option>Net Banking</option>
+        <option>PayPal</option>
+      </select>
+
+      <button id="renewBtn" class="btn primary">🔄 Renew Now</button>
+    </div>
+
+    <div id="renewalStatus" class="muted" style="margin-top:12px" aria-live="polite"></div>
+  </div>
+
+  <div class="panel">
+    <h3 style="margin-top:0">📊 Your Subscription Status</h3>
+    <div id="subscriptionInfo" style="margin-top:12px" aria-live="polite">
+      <div class="muted">Loading your subscription details...</div>
+    </div>
+  </div>
+</section>
+{% endblock %}
+
+{% block scripts %}
+<script>
+  // Get the logged-in user's ID from session
+  const userId = {{ session.user_id }};
+
+  // normalizeResult: safe JSON parsing + error object handling
+  async function normalizeResult(response) {
+    const text = await response.text();
+    let data = null;
+    if (!text) return null;
+    try { data = JSON.parse(text); } catch (e) { data = text; }
+    if (data && typeof data === 'object' && data.status === 'error') {
+      const msg = data.message || data.error || 'Server returned an error';
+      throw new Error(msg);
+    }
+    return data;
+  }
+
+  const renewBtn = document.getElementById('renewBtn');
+  const renewStatus = document.getElementById('renewalStatus');
+  const subscriptionInfo = document.getElementById('subscriptionInfo');
+
+  function showStatus(el, msg, kind='info') {
+    const bg = kind === 'error' ? '#ffe6e6' : (kind === 'success' ? '#e6ffe6' : '#e6f7ff');
+    const color = kind === 'error' ? '#b00020' : (kind === 'success' ? '#166534' : '#0f172a');
+    el.innerHTML = `<div style="background:${bg};color:${color};padding:10px;border-radius:8px">${msg}</div>`;
+  }
+
+  async function renewSubscription() {
+    const paymentMethod = document.getElementById('paymentMethod').value;
+
+    if (!userId || userId <= 0) {
+      showStatus(renewStatus, 'Error: User session not found. Please login again.', 'error');
+      return;
+    }
+
+    renewBtn.disabled = true;
+    showStatus(renewStatus, 'Processing renewal…', 'info');
+
+    try {
+      const resp = await fetch('/api/subscription/renew', {
+        method: 'POST',
+        headers: {'Content-Type':'application/json'},
+        body: JSON.stringify({ user_id: userId, payment_method: paymentMethod })
+      });
+
+      const data = await normalizeResult(resp);
+
+      if (!resp.ok) {
+        const msg = (data && data.message) ? data.message : (typeof data === 'string' ? data : 'Renewal failed');
+        throw new Error(msg);
+      }
+
+      if (data && data.status === 'success') {
+        showStatus(renewStatus, `✅ ${data.message} — subscription dates will be updated by DB trigger.`, 'success');
+
+        // Auto-refresh subscription info
+        setTimeout(() => {
+          checkSubscription();
+        }, 700);
+      } else {
+        const msg = (data && data.message) ? data.message : 'Renewal completed (server returned unexpected response)';
+        showStatus(renewStatus, msg, 'info');
+      }
+    } catch (err) {
+      showStatus(renewStatus, `❌ ${err.message}`, 'error');
+    } finally {
+      renewBtn.disabled = false;
+    }
+  }
+
+  async function checkSubscription() {
+    subscriptionInfo.innerHTML = '<div class="muted">Loading...</div>';
+
+    if (!userId || userId <= 0) {
+      showStatus(subscriptionInfo, 'Error: User session not found', 'error');
+      return;
+    }
+
+    try {
+      const resp = await fetch(`/api/subscription/info/${userId}`);
+      const data = await normalizeResult(resp);
+
+      if (!resp.ok) {
+        const msg = (data && data.message) ? data.message : 'Could not fetch subscription';
+        throw new Error(msg);
+      }
+
+      if (!Array.isArray(data) || data.length === 0) {
+        showStatus(subscriptionInfo, `No subscription found for your account`, 'info');
+        return;
+      }
+
+      const sub = data[0];
+      const isActive = (sub.Days_Remaining !== null && !isNaN(sub.Days_Remaining) && sub.Days_Remaining >= 0);
+      const border = isActive ? '2px solid #28a745' : '2px solid #dc3545';
+      const bg = isActive ? '#e6ffe6' : '#fff0f0';
+
+      subscriptionInfo.innerHTML = `
+        <div style="padding:12px;border-radius:8px;border:${border};background:${bg}">
+          <div style="display:flex;justify-content:space-between;align-items:center">
+            <div>
+              <strong>${escapeHtml(sub.Name || 'User')}</strong> &lt;${escapeHtml(sub.Email || '—')}&gt;
+              <div class="muted small">${escapeHtml(sub.Plan_Name || 'Plan')} • ₹${escapeHtml(sub.Price || '—')} / ${escapeHtml(sub.Validity || '—')} days</div>
+            </div>
+            <div style="text-align:right">
+              <div style="font-weight:800;color:${isActive ? '#16a34a' : '#dc2626'}">${isActive ? 'Active' : 'Expired'}</div>
+              <div class="muted small">${sub.Days_Remaining !== null ? (sub.Days_Remaining + ' days left') : 'N/A'}</div>
+            </div>
+          </div>
+
+          <div style="margin-top:10px">
+            <table style="width:100%;border-collapse:collapse;">
+              <tr><td style="padding:6px;font-weight:600;width:40%">Start Date</td><td style="padding:6px">${escapeHtml(sub.Subscription_Start_Date || '—')}</td></tr>
+              <tr><td style="padding:6px;font-weight:600">End Date</td><td style="padding:6px">${escapeHtml(sub.Subscription_End_Date || '—')}</td></tr>
+              <tr><td style="padding:6px;font-weight:600">Last Renewal</td><td style="padding:6px">${escapeHtml(sub.Last_Renewal_Date || '—')}</td></tr>
+            </table>
+          </div>
+        </div>
+      `;
+    } catch (err) {
+      showStatus(subscriptionInfo, `❌ ${err.message}`, 'error');
+    }
+  }
+
+  // small helper to avoid XSS when injecting values
+  function escapeHtml(s) {
+    if (s === null || s === undefined) return '';
+    return String(s).replace(/[&<>"'`=\/]/g, function (c) {
+      return {
+        '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;',
+        "'": '&#39;', '/': '&#x2F;', '`': '&#x60;', '=': '&#x3D;'
+      }[c];
+    });
+  }
+
+  // attach handlers
+  renewBtn && renewBtn.addEventListener('click', renewSubscription);
+
+  // auto-check on page load
+  document.addEventListener('DOMContentLoaded', () => {
+    checkSubscription();
+  });
+</script>
+{% endblock %}

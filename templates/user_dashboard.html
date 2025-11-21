@@ -1,0 +1,135 @@
+{% extends 'user_base.html' %}
+{% block title %}Browse Content — OTT Studio{% endblock %}
+
+{% block content %}
+<div style="max-width:1200px;">
+  <div style="margin-bottom:24px;">
+    <h1 style="margin:0 0 8px 0;font-size:32px;font-weight:800;">🎬 Browse Content</h1>
+    <p class="muted">Discover movies and series available on OTT Studio</p>
+  </div>
+
+  <!-- Filters -->
+  <div class="panel" style="padding:16px;margin-bottom:20px;">
+    <div style="display:flex;gap:12px;align-items:center;flex-wrap:wrap;">
+      <label class="muted small">Filter:</label>
+      <select id="typeFilter" class="select">
+        <option value="">All types</option>
+        <option value="Movie">Movies</option>
+        <option value="Series">Series</option>
+      </select>
+      <input id="searchInput" placeholder="Search titles..." style="flex:1;min-width:200px;padding:10px 16px;border-radius:8px;border:1px solid rgba(255,255,255,0.04);background:transparent;color:inherit;">
+      <button id="refreshBtn" class="btn">Refresh</button>
+    </div>
+  </div>
+
+  <!-- Content Grid -->
+  <div id="contentGrid" style="min-height:200px;">
+    <div class="empty-state">Loading content...</div>
+  </div>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+const userId = {{ session.user_id }};
+
+async function loadContent() {
+  const container = document.getElementById('contentGrid');
+  container.innerHTML = '<div class="empty-state">Loading...</div>';
+  
+  try {
+    const res = await fetch('/api/content/all');
+    const data = await res.json();
+    
+    if (!Array.isArray(data)) {
+      container.innerHTML = '<div class="empty-state">Error loading content</div>';
+      return;
+    }
+    
+    const typeFilter = document.getElementById('typeFilter').value.toLowerCase();
+    const searchTerm = document.getElementById('searchInput').value.toLowerCase();
+    
+    const filtered = data.filter(item => {
+      if (typeFilter && (item.Type || '').toLowerCase() !== typeFilter) return false;
+      if (searchTerm && !(item.Title || '').toLowerCase().includes(searchTerm)) return false;
+      return true;
+    });
+    
+    if (filtered.length === 0) {
+      container.innerHTML = '<div class="empty-state">No content found</div>';
+      return;
+    }
+    
+    const grid = document.createElement('div');
+    grid.style.display = 'grid';
+    grid.style.gridTemplateColumns = 'repeat(auto-fill,minmax(280px,1fr))';
+    grid.style.gap = '20px';
+    
+    filtered.slice(0, 50).forEach(item => {
+      const card = document.createElement('div');
+      card.className = 'card';
+      card.style.cursor = 'pointer';
+      card.style.transition = 'transform 0.2s, border-color 0.2s';
+      card.onmouseover = () => {
+        card.style.transform = 'translateY(-4px)';
+        card.style.borderColor = '#444';
+      };
+      card.onmouseout = () => {
+        card.style.transform = 'translateY(0)';
+        card.style.borderColor = 'rgba(255,255,255,0.03)';
+      };
+      
+      card.innerHTML = `
+        <div style="margin-bottom:12px;">
+          <div style="font-weight:700;font-size:16px;margin-bottom:4px;">${escapeHtml(item.Title)}</div>
+          <div class="muted small">${escapeHtml(item.Type)} • ${escapeHtml(item.Release_Year)} • ${escapeHtml(item.Language)}</div>
+        </div>
+        <div style="display:flex;justify-content:space-between;align-items:center;margin-top:12px;">
+          <div style="font-size:18px;font-weight:700;">⭐ ${item.Content_Rating || 'N/A'}</div>
+          <div class="muted small">${item.Total_Views || 0} views</div>
+        </div>
+        <button class="btn primary" style="width:100%;margin-top:12px;" onclick="addToWatchlist(${item.Content_Id})">
+          Add to Watchlist
+        </button>
+      `;
+      
+      grid.appendChild(card);
+    });
+    
+    container.innerHTML = '';
+    container.appendChild(grid);
+  } catch (err) {
+    container.innerHTML = '<div class="empty-state">Error: ' + err.message + '</div>';
+  }
+}
+
+async function addToWatchlist(contentId) {
+  try {
+    const res = await fetch('/api/watchlist/add', {
+      method: 'POST',
+      headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({profile_id: 1, content_id: contentId})
+    });
+    const data = await res.json();
+    alert(data.message || 'Added to watchlist!');
+  } catch (err) {
+    alert('Error: ' + err.message);
+  }
+}
+
+function escapeHtml(str) {
+  if (!str) return '';
+  return String(str).replace(/[&<>"']/g, m => ({
+    '&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'
+  })[m]);
+}
+
+document.getElementById('refreshBtn').addEventListener('click', loadContent);
+document.getElementById('typeFilter').addEventListener('change', loadContent);
+document.getElementById('searchInput').addEventListener('input', () => {
+  setTimeout(loadContent, 300);
+});
+
+document.addEventListener('DOMContentLoaded', loadContent);
+</script>
+{% endblock %}

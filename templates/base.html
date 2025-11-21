@@ -1,0 +1,146 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <meta name="description" content="OTT Studio — admin dashboard for content & recommendations">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;600;700;800&display=swap" rel="stylesheet">
+  <link rel="icon" href="{{ url_for('static', filename='favicon.ico') }}" />
+  <title>{% block title %}OTT Studio{% endblock %}</title>
+  <link rel="stylesheet" href="{{ url_for('static', filename='styles.css') }}">
+  <style>
+    /* make skip-link visible on focus (accessible) */
+    .skip-link:focus { position: static; left: 0.5rem; top: 0.5rem; background:#111;color:#fff;padding:8px 12px;border-radius:4px;z-index:1000; }
+    /* small helper for the hamburger on mobile (kept minimal — prefer CSS in styles.css) */
+    .sidebar-toggle { display:none; background:transparent;border:none;font-size:20px;padding:8px; cursor:pointer; }
+    @media (max-width: 900px) {
+      .sidebar { transform: translateX(-100%); position:fixed; left:0; top:0; bottom:0; z-index:800; transition: transform .22s ease; }
+      .sidebar.open { transform: translateX(0); }
+      .main { margin-left: 0; }
+      .sidebar-toggle { display:inline-flex; }
+    }
+  </style>
+</head>
+<body class="app-dark">
+  <!-- Skip link for keyboard users -->
+  <a class="skip-link" href="#main-content">Skip to content</a>
+
+  <!-- Mobile topbar row (hamburger + branding) -->
+  <header style="display:none;align-items:center;justify-content:space-between;padding:10px 16px;border-bottom:1px solid rgba(255,255,255,0.03)" id="mobileTop">
+    <div style="display:flex;align-items:center;gap:10px">
+      <button class="sidebar-toggle" id="sidebarToggle" aria-label="Toggle navigation" aria-expanded="false">☰</button>
+      <div style="display:flex;align-items:center;gap:8px">
+        <div style="font-size:20px">📺</div>
+        <div style="line-height:1">
+          <div style="font-weight:700">OTT Studio</div>
+          <div style="font-size:12px;opacity:0.8">Admin panel</div>
+        </div>
+      </div>
+    </div>
+    <div style="display:flex;gap:8px;align-items:center">
+      <input id="searchBoxMobile" placeholder="Search content..." aria-label="Search content" style="padding:6px 8px;border-radius:6px;border:1px solid rgba(255,255,255,0.04);background:transparent;color:inherit"/>
+      <div class="avatar" role="img" aria-label="Current user initials" style="width:36px;height:36px;border-radius:6px;display:flex;align-items:center;justify-content:center">CR</div>
+    </div>
+  </header>
+
+  <aside class="sidebar" role="navigation" aria-label="Main sidebar" id="sidebar">
+    <div class="brand" title="OTT Studio home">
+      <div class="logo" aria-hidden="true">📺</div>
+      <div>
+        <div class="brand-title">OTT Studio</div>
+        <div class="brand-sub">Admin panel</div>
+      </div>
+    </div>
+
+    <nav class="menu" aria-label="Primary">
+      <a class="menu-item {% if active=='dashboard' %}active{% endif %}" href="{{ url_for('index') }}" {% if active=='dashboard' %}aria-current="page"{% endif %}>Dashboard</a>
+      <a class="menu-item {% if active=='content' %}active{% endif %}" href="{{ url_for('content_page') }}" {% if active=='content' %}aria-current="page"{% endif %}>Content</a>
+      <a class="menu-item {% if active=='watchlist' %}active{% endif %}" href="{{ url_for('watchlist_page') }}" {% if active=='watchlist' %}aria-current="page"{% endif %}>Watchlist</a>
+      <a class="menu-item {% if active=='recommendations' %}active{% endif %}" href="{{ url_for('recommendations_page') }}" {% if active=='recommendations' %}aria-current="page"{% endif %}>Recs</a>
+      <a class="menu-item {% if active=='search' %}active{% endif %}" href="{{ url_for('search_page') }}" {% if active=='search' %}aria-current="page"{% endif %}>Search</a>
+      <a class="menu-item {% if active=='users' %}active{% endif %}" href="{{ url_for('users_page') }}" {% if active=='users' %}aria-current="page"{% endif %}>Users</a>
+      <a class="menu-item {% if active=='analytics' %}active{% endif %}" href="{{ url_for('analytics_page') }}" {% if active=='analytics' %}aria-current="page"{% endif %}>Analytics</a>
+      <a class="menu-item {% if active=='renew' %}active{% endif %}" href="{{ url_for('renew_page') }}" {% if active=='renew' %}aria-current="page"{% endif %}>Renew</a>
+    </nav>
+  </aside>
+
+  <div class="main">
+    <header class="topbar" role="banner">
+      <div class="search-wrap">
+        <label for="searchBox" class="sr-only">Search</label>
+        <input id="searchBox" placeholder="Search content, titles..." aria-label="Search content" />
+      </div>
+      <div class="top-actions">
+        <button id="newBtn" class="btn ghost" aria-label="Create new">New</button>
+        <div class="avatar" role="img" aria-label="Current user initials">CR</div>
+      </div>
+    </header>
+
+    <!-- main content landmark -->
+    <main id="main-content" class="content container" role="main">
+      {% block content %}{% endblock %}
+    </main>
+
+    <footer class="footer" role="contentinfo">
+      <div>© <span id="year">{{ year or '' }}</span> OTT Studio</div>
+      <div class="muted">Modern UI</div>
+    </footer>
+  </div>
+
+  <noscript>
+    <div style="background:#ffebe8;color:#5b0000;padding:10px;text-align:center;">
+      JavaScript is disabled — some features may not work.
+    </div>
+  </noscript>
+
+  <script>
+    // Ensure year is shown when server doesn't pass it
+    (function(){
+      try {
+        var yEl = document.getElementById('year');
+        if (yEl && (!yEl.textContent || yEl.textContent.trim() === "")) {
+          yEl.textContent = new Date().getFullYear();
+        }
+      } catch(e) {}
+    })();
+
+    // Small responsive sidebar toggle (mobile)
+    (function(){
+      try {
+        var sidebar = document.getElementById('sidebar');
+        var toggle = document.getElementById('sidebarToggle');
+        var mobileTop = document.getElementById('mobileTop');
+
+        // show mobileTop only on small viewports (feature-detect; CSS handles real hiding)
+        function updateMobileTop() {
+          if (window.innerWidth <= 900) {
+            if (mobileTop) mobileTop.style.display = 'flex';
+          } else {
+            if (mobileTop) mobileTop.style.display = 'none';
+            if (sidebar) sidebar.classList.remove('open');
+            if (toggle) toggle.setAttribute('aria-expanded','false');
+          }
+        }
+        window.addEventListener('resize', updateMobileTop);
+        updateMobileTop();
+
+        if (toggle && sidebar) {
+          toggle.addEventListener('click', function(){
+            var open = sidebar.classList.toggle('open');
+            toggle.setAttribute('aria-expanded', open ? 'true' : 'false');
+            // move focus to first link in sidebar when opened (accessibility)
+            if (open) {
+              var first = sidebar.querySelector('.menu-item');
+              if (first) first.focus();
+            }
+          });
+        }
+      } catch(e) { /* noop */ }
+    })();
+  </script>
+
+  <script src="{{ url_for('static', filename='app.js') }}" defer></script>
+  {% block scripts %}{% endblock %}
+</body>
+</html>

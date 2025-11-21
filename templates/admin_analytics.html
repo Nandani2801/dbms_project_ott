@@ -1,0 +1,417 @@
+{% extends 'admin_base.html' %}
+{% block title %}Analytics — OTT Studio{% endblock %}
+
+{% block content %}
+<div class="container" style="padding:0;">
+  <div style="display:flex;justify-content:space-between;align-items:center;gap:12px;margin-bottom:18px">
+    <div>
+      <h1 style="margin:0 0 6px 0;">Analytics Dashboard</h1>
+      <div class="muted">Overview of content, genres and subscription health</div>
+    </div>
+    <div style="display:flex;gap:8px;align-items:center">
+      <select id="timeframe" class="select" title="Timeframe">
+        <option value="all">All time</option>
+        <option value="90">Last 90 days</option>
+        <option value="30">Last 30 days</option>
+      </select>
+      <button class="btn" id="refreshBtn">Refresh</button>
+    </div>
+  </div>
+
+  <!-- Metric cards -->
+  <section style="display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:16px">
+    <div class="card" style="padding:16px;">
+      <div style="display:flex;justify-content:space-between;align-items:center">
+        <div>
+          <div class="muted small">Total Content</div>
+          <div id="metricTotalContent" style="font-size:20px;font-weight:700">—</div>
+        </div>
+        <div style="font-size:28px;opacity:0.95">🎬</div>
+      </div>
+      <div class="muted small" style="margin-top:10px">From /api/content/all</div>
+    </div>
+
+    <div class="card" style="padding:16px;">
+      <div style="display:flex;justify-content:space-between;align-items:center">
+        <div>
+          <div class="muted small">Unique Genres</div>
+          <div id="metricGenres" style="font-size:20px;font-weight:700">—</div>
+        </div>
+        <div style="font-size:28px;opacity:0.95">📚</div>
+      </div>
+      <div class="muted small" style="margin-top:10px">From /api/genres</div>
+    </div>
+
+    <div class="card" style="padding:16px;">
+      <div style="display:flex;justify-content:space-between;align-items:center">
+        <div>
+          <div class="muted small">Active Users</div>
+          <div id="metricActiveUsers" style="font-size:20px;font-weight:700">—</div>
+        </div>
+        <div style="font-size:28px;opacity:0.95">👥</div>
+      </div>
+      <div class="muted small" style="margin-top:10px">From /api/users/all</div>
+    </div>
+
+    <div class="card" style="padding:16px;">
+      <div style="display:flex;justify-content:space-between;align-items:center">
+        <div>
+          <div class="muted small">Avg. Rating (Top 50)</div>
+          <div id="metricAvgRating" style="font-size:20px;font-weight:700">—</div>
+        </div>
+        <div style="font-size:20px;opacity:0.9">⭐</div>
+      </div>
+      <div class="muted small" style="margin-top:10px">Calculated client-side</div>
+    </div>
+  </section>
+
+  <!-- Main area -->
+  <section style="display:grid;grid-template-columns:1fr 360px;gap:16px;margin-top:18px;align-items:start;">
+    <div>
+
+      <div class="panel" style="margin-bottom:14px;">
+        <div style="display:flex;justify-content:space-between;align-items:center">
+          <h3 style="margin:0">🏆 Top Rated Content</h3>
+          <div style="display:flex;gap:8px">
+            <button class="btn ghost" onclick="loadTopRated(5)">5</button>
+            <button class="btn ghost" onclick="loadTopRated(10)">10</button>
+            <button class="btn ghost" onclick="loadTopRated(20)">20</button>
+          </div>
+        </div>
+        <div id="topRatedTable" style="margin-top:12px">
+          <div class="empty-state">Loading top-rated…</div>
+        </div>
+      </div>
+
+      <div class="panel">
+        <div style="display:flex;justify-content:space-between;align-items:center">
+          <h3 style="margin:0">🔥 Most Popular (by views)</h3>
+          <div style="display:flex;gap:8px">
+            <button class="btn ghost" onclick="loadPopular(5)">5</button>
+            <button class="btn ghost" onclick="loadPopular(10)">10</button>
+            <button class="btn ghost" onclick="loadPopular(20)">20</button>
+          </div>
+        </div>
+        <div id="popularTable" style="margin-top:12px">
+          <div class="empty-state">Loading popular…</div>
+        </div>
+      </div>
+
+    </div>
+
+    <aside>
+      <div class="panel" style="margin-bottom:14px;">
+        <h3 style="margin:0 0 8px 0">📊 Genre Distribution</h3>
+        <div id="genreChart" style="min-height:180px;display:flex;align-items:center;justify-content:center">
+          <div class="empty-state">Loading genres…</div>
+        </div>
+        <div id="genreLegend" style="margin-top:12px;display:flex;flex-direction:column;gap:8px"></div>
+      </div>
+
+      <div class="panel">
+        <h3 style="margin:0 0 8px 0">👥 Subscription Summary</h3>
+        <div id="userSummary">
+          <div class="empty-state">Loading user stats…</div>
+        </div>
+      </div>
+    </aside>
+  </section>
+</div>
+{% endblock %}
+
+
+{% block scripts %}
+<script>
+/*
+  normalizeResult - place this before any usage of fetch responses.
+  It accepts the raw parsed JSON from a fetch and normalizes to:
+    - error object -> returns same object
+    - list-of-resultsets (e.g. [ [rows], [rows2] ]) -> returns first resultset if you expect single,
+      or returns the list-of-resultsets when you need them (we handle both).
+    - flat array -> returns as-is
+    - {'status':'success'} -> returns []
+*/
+function normalizeResult(raw) {
+  if (!raw) return [];
+  if (typeof raw !== 'object') return raw;
+  // error dict
+  if (raw.status === 'error' || raw.error) return raw;
+  // if it's status success or ok with no rows
+  if (raw.status === 'success') return [];
+  if (Array.isArray(raw)) {
+    // Could be list-of-resultsets OR flat rows. Heuristic:
+    // if first element is an array -> treat as list-of-resultsets
+    if (raw.length > 0 && Array.isArray(raw[0])) {
+      return raw; // caller may want the multiple resultsets
+    }
+    return raw;
+  }
+  // if object looks like { saved: [...] } or { name, content } keep as-is
+  return raw;
+}
+
+// Small helper to safely get rows when execute_procedure returns list-of-resultsets
+function procRows(procReturn) {
+  if (!procReturn) return [];
+  if (Array.isArray(procReturn)) {
+    // list-of-resultsets: return first resultset
+    if (procReturn.length > 0 && Array.isArray(procReturn[0])) return procReturn[0];
+    // flat array already
+    return procReturn;
+  }
+  // maybe error dict
+  return procReturn;
+}
+
+/* ---------- UI helpers ---------- */
+
+function shortNumber(n){
+  if (n === null || n === undefined) return '—';
+  if (n < 1000) return ''+n;
+  if (n < 1_000_000) return (n/1000).toFixed(1)+'k';
+  return (n/1_000_000).toFixed(1)+'M';
+}
+
+// tiny sparkline generator (returns svg string) using values array
+function sparkline(values, w=100, h=28) {
+  if (!values || values.length === 0) return '';
+  const max = Math.max(...values);
+  const min = Math.min(...values);
+  const len = values.length;
+  const dx = w / Math.max(1, len-1);
+  const scaleY = v => {
+    if (max === min) return h/2;
+    return h - ((v - min) / (max - min) * h);
+  };
+  const pts = values.map((v,i) => `${(i*dx).toFixed(1)},${scaleY(v).toFixed(1)}`).join(' ');
+  return `<svg width="${w}" height="${h}" viewBox="0 0 ${w} ${h}" preserveAspectRatio="none" style="display:block">
+    <polyline points="${pts}" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round" stroke-linecap="round" opacity="0.95"/>
+  </svg>`;
+}
+
+/* ---------- data loaders ---------- */
+
+async function loadTopRated(limit=10) {
+  const container = document.getElementById('topRatedTable');
+  container.innerHTML = '<div class="empty-state">Loading…</div>';
+  try {
+    const res = await fetch(`/api/content/top-rated?limit=${limit}`);
+    const raw = await res.json();
+    const norm = normalizeResult(raw);
+    if (norm && norm.status === 'error') {
+      container.innerHTML = `<div class="empty-state" style="color:#dc3545">${norm.message||'Error'}</div>`;
+      return;
+    }
+    // If returned list-of-resultsets, extract first
+    const rows = Array.isArray(norm) && Array.isArray(norm[0]) ? norm[0] : norm;
+    if (!Array.isArray(rows) || rows.length === 0) {
+      container.innerHTML = '<div class="empty-state">No results</div>'; return;
+    }
+
+    let html = '<div style="display:flex;flex-direction:column;gap:10px">';
+    rows.forEach((it,i) => {
+      const rating = it.Content_Rating ?? it.rating ?? '—';
+      const views = it.Total_Views ?? it.views ?? 0;
+      const vals = [ Math.max(0,(views-3)), Math.max(0,views-1), views ]; // small pseudo-trend
+      html += `<div style="display:flex;justify-content:space-between;align-items:center;padding:10px;border-radius:8px;border:1px solid rgba(0,0,0,0.04);">
+        <div style="max-width:70%">
+          <div style="font-weight:700">${i+1}. ${it.Title || it.title}</div>
+          <div class="muted small">${it.Type || it.type || ''} • ${it.Release_Year || ''} • ${it.Genre || it.genre || ''}</div>
+        </div>
+        <div style="display:flex;flex-direction:column;align-items:flex-end;gap:6px;min-width:120px">
+          <div style="font-weight:700">${rating} ⭐</div>
+          <div style="color:var(--muted);font-size:0.9em">${shortNumber(views)} views</div>
+          <div style="width:100px;color:var(--muted)">${sparkline(vals,100,24)}</div>
+        </div>
+      </div>`;
+    });
+    html += '</div>';
+    container.innerHTML = html;
+  } catch (err) {
+    container.innerHTML = `<div class="empty-state" style="color:#dc3545">Network error</div>`;
+  }
+}
+
+async function loadPopular(limit=10) {
+  const container = document.getElementById('popularTable');
+  container.innerHTML = '<div class="empty-state">Loading…</div>';
+  try {
+    const res = await fetch(`/api/content/popular?limit=${limit}`);
+    const raw = await res.json();
+    const norm = normalizeResult(raw);
+    if (norm && norm.status === 'error') {
+      container.innerHTML = `<div class="empty-state" style="color:#dc3545">${norm.message||'Error'}</div>`;
+      return;
+    }
+    const rows = Array.isArray(norm) && Array.isArray(norm[0]) ? norm[0] : norm;
+    if (!Array.isArray(rows) || rows.length === 0) {
+      container.innerHTML = '<div class="empty-state">No results</div>'; return;
+    }
+
+    let html = '<div style="display:flex;flex-direction:column;gap:10px">';
+    rows.forEach((it,i) => {
+      const rating = it.Content_Rating ?? it.rating ?? '—';
+      const views = it.Total_Views ?? it.views ?? 0;
+      html += `<div style="display:flex;justify-content:space-between;align-items:center;padding:10px;border-radius:8px;border:1px solid rgba(0,0,0,0.04);">
+        <div style="max-width:70%">
+          <div style="font-weight:700">${i+1}. ${it.Title || it.title}</div>
+          <div class="muted small">${it.Type || it.type || ''} • ${it.Release_Year || ''}</div>
+        </div>
+        <div style="text-align:right;min-width:110px">
+          <div style="font-weight:700;color:var(--muted)">${shortNumber(views)}</div>
+          <div style="font-size:0.85em;color:var(--muted)">${rating} ⭐</div>
+        </div>
+      </div>`;
+    });
+    html += '</div>';
+    container.innerHTML = html;
+  } catch (err) {
+    container.innerHTML = `<div class="empty-state" style="color:#dc3545">Network error</div>`;
+  }
+}
+
+async function loadGenreDistribution() {
+  const chart = document.getElementById('genreChart');
+  const legend = document.getElementById('genreLegend');
+  chart.innerHTML = '<div class="empty-state">Loading…</div>';
+  legend.innerHTML = '';
+  try {
+    const res = await fetch('/api/content/all');
+    const raw = await res.json();
+    const norm = normalizeResult(raw);
+    if (!Array.isArray(norm)) {
+      chart.innerHTML = '<div class="empty-state">No genre data</div>'; return;
+    }
+    const rows = norm;
+    const counts = {};
+    rows.forEach(r => {
+      const g = r.Genre || r.genre || 'Unknown';
+      counts[g] = (counts[g]||0) + 1;
+    });
+    const entries = Object.entries(counts).sort((a,b)=>b[1]-a[1]);
+    if (entries.length === 0) { chart.innerHTML = '<div class="empty-state">No genres</div>'; return; }
+
+    const total = entries.reduce((s,e)=>s+e[1],0);
+    let barHtml = '<div style="display:flex;flex-direction:column;gap:10px;width:100%">';
+    entries.slice(0,10).forEach(([g,c],i) => {
+      const pct = ((c/total)*100).toFixed(1);
+      const hue = (i*43)%360;
+      const color = `hsl(${hue} 72% 55%)`;
+      barHtml += `<div>
+        <div style="display:flex;justify-content:space-between;align-items:center">
+          <div style="display:flex;align-items:center;gap:10px"><div style="width:12px;height:12px;border-radius:3px;background:${color}"></div><div style="font-weight:700">${g}</div></div>
+          <div class="muted small">${c} • ${pct}%</div>
+        </div>
+        <div style="background:rgba(0,0,0,0.06);height:10px;border-radius:8px;margin-top:6px;overflow:hidden">
+          <div style="height:100%;width:${pct}%;background:${color}"></div>
+        </div>
+      </div>`;
+    });
+    if (entries.length > 10) barHtml += `<div class="muted small">…and ${entries.length-10} more</div>`;
+    barHtml += '</div>';
+    chart.innerHTML = barHtml;
+
+    // Legend (top 6)
+    legend.innerHTML = '';
+    entries.slice(0,6).forEach(([g,c],i) => {
+      const hue = (i*43)%360; const color = `hsl(${hue} 72% 55%)`;
+      const el = document.createElement('div');
+      el.style.display = 'flex'; el.style.justifyContent='space-between'; el.style.alignItems='center';
+      el.style.gap = '8px'; el.innerHTML = `<div style="display:flex;align-items:center;gap:8px"><div style="width:10px;height:10px;border-radius:3px;background:${color}"></div><div>${g}</div></div><div class="muted small">${c}</div>`;
+      legend.appendChild(el);
+    });
+
+    document.getElementById('metricGenres').textContent = entries.length;
+    // compute avg rating for top 50 (client-side)
+    const rated = rows.filter(r => r.Content_Rating || r.Content_Rating===0).slice(0,50);
+    if (rated.length) {
+      const avg = (rated.reduce((s,r)=>s + (Number(r.Content_Rating)||0),0) / rated.length).toFixed(2);
+      document.getElementById('metricAvgRating').textContent = avg;
+    } else {
+      document.getElementById('metricAvgRating').textContent = '—';
+    }
+  } catch (err) {
+    chart.innerHTML = `<div class="empty-state" style="color:#dc3545">Error loading genres</div>`;
+  }
+}
+
+async function loadUserSummary() {
+  const cont = document.getElementById('userSummary');
+  cont.innerHTML = '<div class="empty-state">Loading user stats…</div>';
+  try {
+    const res = await fetch('/api/users/all');
+    const raw = await res.json();
+    const norm = normalizeResult(raw);
+    if (!Array.isArray(norm)) { cont.innerHTML = '<div class="empty-state">No user data</div>'; return; }
+
+    const data = norm;
+    const total = data.length;
+    const active = data.filter(u => u.Status === 'Active').length;
+    const expired = data.filter(u => u.Status === 'Expired').length;
+    const plans = {};
+    data.forEach(u => { const p = u.Plan_Name || 'Unknown'; plans[p] = (plans[p]||0)+1; });
+
+    let html = `<div style="display:flex;flex-direction:column;gap:10px">
+      <div style="display:flex;justify-content:space-between"><div><strong>Total users</strong></div><div>${total}</div></div>
+      <div style="display:flex;justify-content:space-between"><div><strong>Active</strong></div><div style="color:#28a745;font-weight:700">${active}</div></div>
+      <div style="display:flex;justify-content:space-between"><div><strong>Expired</strong></div><div style="color:#dc3545;font-weight:700">${expired}</div></div>
+      <div style="margin-top:8px"><strong>Plans</strong></div>`;
+
+    Object.entries(plans).forEach(([plan,count])=>{
+      const pct = total ? ((count/total)*100).toFixed(1) : 0;
+      html += `<div style="margin-top:8px">
+        <div style="display:flex;justify-content:space-between"><div>${plan}</div><div>${count} (${pct}%)</div></div>
+        <div style="background:rgba(0,0,0,0.06);height:8px;border-radius:8px;margin-top:6px;overflow:hidden">
+          <div style="height:100%;width:${pct}%;background:linear-gradient(90deg,#06b6d4,#7c3aed)"></div>
+        </div>
+      </div>`;
+    });
+
+    html += `</div>`;
+    cont.innerHTML = html;
+
+    document.getElementById('metricActiveUsers').textContent = active;
+  } catch (err) {
+    cont.innerHTML = `<div class="empty-state" style="color:#dc3545">Error loading users</div>`;
+  }
+}
+
+async function loadTotals() {
+  try {
+    const [cRes, gRes, uRes] = await Promise.all([
+      fetch('/api/content/all').then(r=>r.json()).catch(()=>[]),
+      fetch('/api/genres').then(r=>r.json()).catch(()=>[]),
+      fetch('/api/users/all').then(r=>r.json()).catch(()=>[])
+    ]);
+    const content = normalizeResult(cRes);
+    const genres = normalizeResult(gRes);
+    const users = normalizeResult(uRes);
+
+    if (Array.isArray(content)) document.getElementById('metricTotalContent').textContent = content.length;
+    if (Array.isArray(genres)) document.getElementById('metricGenres').textContent = genres.length;
+    if (Array.isArray(users)) {
+      const active = users.filter(u=>u.Status==='Active').length;
+      document.getElementById('metricActiveUsers').textContent = active;
+    }
+  } catch (e) {
+    // silent
+  }
+}
+
+/* ---------- init ---------- */
+
+document.addEventListener('DOMContentLoaded', function(){
+  const refresh = document.getElementById('refreshBtn');
+  refresh.addEventListener('click', ()=> {
+    loadTopRated(10); loadPopular(10); loadGenreDistribution(); loadUserSummary(); loadTotals();
+  });
+
+  // initial
+  loadTopRated(10);
+  loadPopular(10);
+  loadGenreDistribution();
+  loadUserSummary();
+  loadTotals();
+});
+</script>
+{% endblock %}

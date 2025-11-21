@@ -1,0 +1,67 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>{% block title %}Admin — OTT Studio{% endblock %}</title>
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;600;700;800&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="{{ url_for('static', filename='styles.css') }}">
+</head>
+<body>
+  <a class="skip-link" href="#main-content">Skip to content</a>
+
+  <aside class="sidebar" role="navigation" aria-label="Admin sidebar">
+    <div style="flex: 1;">
+      <div class="brand">
+        <div class="logo">📺</div>
+        <div>
+          <div class="brand-title">OTT Studio</div>
+          <div class="brand-sub">Admin Panel</div>
+        </div>
+      </div>
+
+      <nav class="menu" aria-label="Primary navigation">
+        <a class="menu-item {% if active=='dashboard' %}active{% endif %}" href="{{ url_for('admin_dashboard') }}">📊 Dashboard</a>
+  
+        <a class="menu-item {% if active=='users' %}active{% endif %}" href="{{ url_for('admin_users') }}">👥 Users</a>
+        <a class="menu-item {% if active=='analytics' %}active{% endif %}" href="{{ url_for('admin_analytics') }}">📈 Analytics</a>
+      </nav>
+    </div>
+
+    <a href="{{ url_for('logout') }}" class="btn ghost" style="width: 100%;">Logout</a>
+  </aside>
+
+  <div class="main">
+    <header class="topbar" role="banner">
+      <div class="search-wrap">
+        <label for="searchBox" class="sr-only">Search</label>
+        <input id="searchBox" placeholder="Search admin panel..." aria-label="Search" />
+      </div>
+      <div class="top-actions">
+        <div class="avatar" role="img" aria-label="Admin">AD</div>
+      </div>
+    </header>
+
+    <main id="main-content" class="content" role="main">
+      {% block content %}{% endblock %}
+    </main>
+
+    <footer class="footer" role="contentinfo">
+      <div>© <span id="year">{{ year or '' }}</span> OTT Studio</div>
+      <div class="muted">Admin Dashboard</div>
+    </footer>
+  </div>
+
+  <script>
+    (function(){
+      var yEl = document.getElementById('year');
+      if (yEl && (!yEl.textContent || yEl.textContent.trim() === "")) {
+        yEl.textContent = new Date().getFullYear();
+      }
+    })();
+  </script>
+
+  {% block scripts %}{% endblock %}
+</body>
+</html>
